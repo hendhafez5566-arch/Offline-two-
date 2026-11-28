@@ -368,6 +368,27 @@ run('reject backdated treasury transfers and mismatched same-currency receipts',
  return {backdateRejected:old,mismatchRejected:mismatch,invalidAmountRejected:invalid};
 });
 
+
+run('credit note remains nonreversible while its refund source is referenced despite other advances',()=>{
+ const supplier=Transactions.addSupplier({name:'مورد إشعارين لهما نفس العملة',currency:'EGP'}),t=createTreasury();
+ const first=invoice(supplier,2000,'supplier','supplier'),second=invoice(supplier,2000,'supplier','supplier');
+ Transactions.addPayment({date,partyType:'supplier',partyId:supplier.id,treasuryId:t.id,amount:2000,currency:'EGP',paymentMethod:'cash',invoiceId:first.id});
+ Transactions.addPayment({date,partyType:'supplier',partyId:supplier.id,treasuryId:t.id,amount:2000,currency:'EGP',paymentMethod:'cash',invoiceId:second.id});
+ const note1=Invoices.adjust(first.id,'credit',2000,'إلغاء خدمة أولى',date),note2=Invoices.adjust(second.id,'credit',2000,'إلغاء خدمة ثانية',date);
+ within(Accounting.supplierAdvance(supplier.id).EGP,4000,'two notes produce 4000 advance');
+ const refund=Transactions.addReceipt({date,partyType:'supplierAdvance',partyId:supplier.id,treasuryId:t.id,amount:500,currency:'EGP',paymentMethod:'cash'});
+ const source=refund.advanceConsumptions.find(a=>a.invoiceAdjustmentId);
+ assert(source&&[note1,note2].includes(source.invoiceAdjustmentId),'refund is traced to a specific credit note');
+ within(Accounting.supplierAdvance(supplier.id).EGP,3500,'other advance could otherwise mask source dependency');
+ let blocked=false;
+ try{Invoices.reverseAdjustment(source.invoiceAdjustmentId,'عكس إشعار ما زال عليه رد')}catch(e){blocked=/مرتبط بهذا الإشعار/.test(String(e.message))}
+ assert(blocked,'cannot reverse source credit note while refund linked, even if total advance is enough');
+ Transactions.voidReceipt(refund.id,'عكس استرداد المورد');
+ Invoices.reverseAdjustment(source.invoiceAdjustmentId,'عكس الإشعار بعد عكس الاسترداد');
+ within(Accounting.supplierAdvance(supplier.id).EGP,2000,'remaining independent credit note preserved');
+ return {refunded:500,creditNotes:2,linkedReversalGuard:true};
+});
+
 const failed=results.filter(x=>x.status==='FAIL');
 console.log(JSON.stringify({total:results.length,passed:results.length-failed.length,failed:failed.length,results},null,2));
 if(failed.length)process.exit(1);
