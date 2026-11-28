@@ -27,6 +27,17 @@ async def main():
                 check(!UI.workspaces().some(w=>w.pages.includes('crm')||w.pages.includes('assets')||w.pages.includes('loans')||w.pages.includes('budgets')||w.pages.includes('cheques')||w.pages.includes('umrah-hajj-services')),'retired areas hidden');
                 check(UI.workspaceForPage('umrah-contracts').id==='procurement','contracts owner');
                 check(UI.workspaceForPage('umrah-procurement').id==='procurement','inventory owner');
+                UI.openPage('quotations');Forms.open('quotation');
+                let more=document.querySelector('#modalBody details.commercial-more');
+                check(more&&!more.open,'quotation optional fields initially folded');
+                check(!!more.querySelector('[name="limitDate"]'),'quotation validity retained');
+                check(document.querySelectorAll('#commercialLines .commercial-line').length===1,'quotation one starter line');
+                UI.closeModal(true);
+                UI.openPage('purchaseorders');Forms.open('purchaseOrder');
+                more=document.querySelector('#modalBody details.commercial-more');
+                check(more&&!more.open,'purchase order optional fields initially folded');
+                check(!!more.querySelector('[name="externalRef"]'),'supplier reference retained');
+                UI.closeModal(true);
                 UI.openPage('customers');const host=document.getElementById('pages');
                 host.innerHTML=UI.table(['الاسم','القيمة','الإجراءات'],Array.from({length:31},(_,i)=>`<tr><td>عميل ${i}</td><td>${i}</td><td>فتح</td></tr>`));
                 const card=host.querySelector('.table-card'), table=card.querySelector('table'), input=card.querySelector('[data-ui-table-column="1"]');
