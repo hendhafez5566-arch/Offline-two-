@@ -20,6 +20,7 @@ assert.match(workspace, /\.filter\(p=>!HiddenCorePages\.has\(p\)\)/);
 assert.match(workspace, /w\.id!=='control'/);
 assert.match(workspace, /ws\.pages\.includes\(m\[0\]\)/);
 assert.match(workspace, /shortcutAllowed\(p\).*HiddenCorePages\.has\(p\)/);
+assert.ok(nav.includes('x.fromTreasuryId||x.from')&&nav.includes('x.toTreasuryId||x.to'),'Recent treasuries must include transfer from/to keys');
 // Historical workcenter, branches and commercial setup stay present for old data and direct review.
 assert.match(seed, /pages:\['workcenter','owner','reports','approvals','audit','activity'\]/);
 assert.match(seed, /'market-readiness','quick-guide'/);
