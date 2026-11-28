@@ -68,6 +68,17 @@ const SuiteWorkspaceNav = {
  ]
 };
 
+// Simplified product scope: keep historic routes, records and accounting engines intact.
+// Hiding a module is a presentation decision, never a data-deletion migration.
+const HiddenCorePages = new Set([
+ 'crm','budgets','loans','assets','cheques','branches','market-readiness','quick-guide',
+ 'owner','workcenter','umrah-hajj-services','umrah-tripops','umrah-incidents',
+ 'umrah-program-workspace','umrah-booking-resume'
+]);
+for (const [workspace, items] of Object.entries(SuiteWorkspaceNav)) {
+ SuiteWorkspaceNav[workspace] = items.filter(item => !HiddenCorePages.has(item[0]));
+}
+
 const PageTheme:Record<string,string[]>={};
 for(const p of [...Nav.flatMap(g=>g[1]),...Object.values(SuiteWorkspaceNav).flat()].map(x=>x[0]))PageTheme[p]=['#087f82','#e8f4f4'];
 const PageGroup={};for(const[g,items]of Nav)for(const i of items)PageGroup[i[0]]=g;
@@ -121,4 +132,4 @@ const SearchSelect={
  enhanceDocument(root=document){if(!root?.querySelectorAll)return;const doc=root.ownerDocument||globalThis.document||root;this.styles(doc);this.bindDocument(doc);NumericUX.enhanceDocument(root);root.querySelectorAll('select').forEach(s=>s.dataset.searchSelectReady==='1'?this.sync(s):this.enhance(s))}
 };
 __set_SearchSelect(SearchSelect);
-export { Nav, NumericUX, PageGroup, PageTheme, RecentEntities, SearchSelect, SuiteWorkspaceNav, adminNav };
+export { Nav, NumericUX, PageGroup, PageTheme, RecentEntities, SearchSelect, SuiteWorkspaceNav, HiddenCorePages, adminNav };
