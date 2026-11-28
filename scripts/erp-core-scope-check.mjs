@@ -8,6 +8,7 @@ const workspace = read('src/ui/ui-workspace-nav.ts');
 const exportCode = read('src/commercial/data-exchange.ts');
 const permissions = read('src/security/access-control.ts');
 const forms = read('src/ui/forms.ts');
+const dashboard = read('src/ui/operations-pages.ts');
 
 // Existing accounting records/routes and ledgers must not be deleted by scope cleanup.
 assert.match(seed, /id:'sales',name:'العملاء والمندوبون'/);
@@ -30,4 +31,6 @@ assert.match(exportCode, /protectedValue/);
 assert.match(permissions, /u\.viewCosts===true/);
 assert.ok(forms.includes("Store.atomicAsync('commercialDocumentCommit'")&&forms.includes("{strict:true}"),'Quotation and purchase order saves must be atomic and strict');
 assert.ok(!forms.includes("UI.closeModal(true);completion.persist();toast('تم الحفظ')"),'Do not claim save before persistence finishes');
+assert.ok(dashboard.includes('!HiddenCorePages.has(x.page)'),'Dashboard work items must respect retired modules');
+assert.ok(!dashboard.includes('data-ui-page=\\"workcenter\\"'),'Do not link to standalone retired workcenter');
 console.log('ERP core scope static guard: PASS');
