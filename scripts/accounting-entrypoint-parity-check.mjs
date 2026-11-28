@@ -234,7 +234,7 @@ run('credit note after partial payment preserves allocation, advance and net',()
  within(Accounting.partyReceivable('customer',c.id).EGP,0,'customer AR after credit');
  within(Accounting.customerAdvance('customer',c.id).EGP,20000,'credit excess becomes separate advance');
  within(Invoices.allocations(i.id),10000,'only net amount is applied to invoice');
- Invoices.reverseAdjustment(note.id,'تصحيح إشعار دائن');
+ Invoices.reverseAdjustment(note,'تصحيح إشعار دائن');
  compare(i,20000,'credit reversed');
  within(Accounting.customerAdvance('customer',c.id).EGP,0,'credit reversal removes resulting advance');
  return {creditNote:40000,creditReturnedToAdvance:20000};
