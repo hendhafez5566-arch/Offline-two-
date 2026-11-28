@@ -107,6 +107,27 @@ run('supplier settlement uses the same invoice allocations and ledger',()=>{
  Transactions.voidPayment(p.id,'عكس سند صرف اختبار');compare(i,50000,'supplier reversed');within(Accounting.supplierPayable(sp.id).EGP,50000,'supplier payable restored');
  return {supplierDue:20000,afterVoid:50000};
 });
+
+run('advances are separate from invoices in customer, supplier and agent views',()=>{
+ const customer=Transactions.addCustomer({name:'عميل لديه مقدم',type:'individual'}),t=createTreasury(),inv=invoice(customer,50000);
+ receipt(customer,t,60000,inv.id);
+ compare(inv,0,'overpayment invoice settled');
+ within(Accounting.partyReceivable('customer',customer.id).EGP,0,'no customer AR after overpayment');
+ within(Accounting.customerAdvance('customer',customer.id).EGP,10000,'overpayment must remain as separate customer advance');
+ assert(globalThis.Party360.balanceText('customer',customer.id).includes('له مقدم'),'customer details must display advance separately');
+ assert(globalThis.CleanPages.customers().includes('له مقدم'),'customer list must display advance explicitly');
+ const supplier=Transactions.addSupplier({name:'مورد لديه مقدم',currency:'EGP'});
+ const pay=Transactions.addPayment({date,partyType:'supplier',partyId:supplier.id,treasuryId:t.id,amount:7000,currency:'EGP',paymentMethod:'cash'});
+ within(Accounting.supplierAdvance(supplier.id).EGP,7000,'supplier prepayment separate from supplier invoice');
+ assert(globalThis.Party360.balanceText('supplier',supplier.id).includes('مقدم للمورد'),'supplier details must display supplier prepayment');
+ assert(globalThis.CleanPages.suppliers().includes('مقدم للمورد'),'supplier list must show prepayment');
+ const agent=Transactions.addAgent({name:'مندوب لديه مقدم'});
+ Transactions.addReceipt({date,partyType:'agent',partyId:agent.id,treasuryId:t.id,amount:2000,currency:'EGP',paymentMethod:'cash'});
+ within(Accounting.customerAdvance('agent',agent.id).EGP,2000,'agent advance separately tracked');
+ assert(globalThis.Party360.balanceText('agent',agent.id).includes('له مقدم'),'agent details must display advance');
+ assert(globalThis.CleanPages.agents().includes('له مقدم'),'agent list must show advance');
+ return {customerAdvance:10000,supplierAdvance:7000,agentAdvance:2000};
+});
 const failed=results.filter(x=>x.status==='FAIL');
 console.log(JSON.stringify({total:results.length,passed:results.length-failed.length,failed:failed.length,results},null,2));
 if(failed.length)process.exit(1);
