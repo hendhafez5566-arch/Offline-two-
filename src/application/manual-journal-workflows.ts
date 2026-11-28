@@ -6,6 +6,7 @@ const ManualJournalWorkflows = {
         const x = {
             id: deps.clock.id(), no: deps.clock.next('journal', o.date || deps.clock.today()), date: o.date || deps.clock.today(), memo: BusinessValues.text(o.memo).trim(), lines: deps.clock.clone(o.lines || []), status: 'draft', createdAt: deps.clock.now(), createdBy: deps.actor()?.id || ''
         };
+        ManualJournalRules.protectAutomaticAccounts(x.lines, deps.accounting.isProtectedAccount);
         ManualJournalRules.created(x);
         deps.repository.manualJournalDrafts.unshift(x);
         deps.persistence.log('create', 'manualJournalDraft', x.id, x.no);
@@ -14,6 +15,7 @@ const ManualJournalWorkflows = {
     updateDraft(deps: ManualJournalWorkflowDeps, id: string, o: ManualJournalFields) {
         const x = BusinessValues.find(deps.repository.manualJournalDrafts, id);
         ManualJournalRules.editable(x);
+        ManualJournalRules.protectAutomaticAccounts(o.lines || x.lines, deps.accounting.isProtectedAccount);
         Object.assign(x, {
             date: o.date || x.date, memo: BusinessValues.text(o.memo || x.memo).trim(), lines: deps.clock.clone(o.lines || x.lines), updatedAt: deps.clock.now()
         });
@@ -22,6 +24,7 @@ const ManualJournalWorkflows = {
     postDraft(deps: ManualJournalWorkflowDeps, id: string) {
         const x = BusinessValues.find(deps.repository.manualJournalDrafts, id);
         ManualJournalRules.postable(x);
+        ManualJournalRules.protectAutomaticAccounts(x.lines, deps.accounting.isProtectedAccount);
         const j = deps.accounting.post({
             date: x.date, memo: x.memo, refType: 'manual', refId: x.id, lines: x.lines
         });
@@ -48,6 +51,7 @@ const ManualJournalWorkflows = {
         const r = {
             id: deps.clock.id(), name: BusinessValues.text(o.name || o.memo).trim(), memo: BusinessValues.text(o.memo).trim(), frequency: o.frequency || 'monthly', nextDate: o.nextDate || deps.clock.today(), lines: deps.clock.clone(o.lines || []), active: true, createdAt: deps.clock.now()
         };
+        ManualJournalRules.protectAutomaticAccounts(r.lines, deps.accounting.isProtectedAccount);
         ManualJournalRules.recurringCreated(r);
         deps.repository.recurringJournals.unshift(r);
         return r;
