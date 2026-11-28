@@ -15,7 +15,7 @@ async def main():
             page.on('pageerror', lambda e: errors.append(str(e)))
             await page.goto(f'http://127.0.0.1:{server.server_port}/', wait_until='networkidle')
             await page.evaluate('''()=>{DB.data=deep(Seed);DB.data.meta.setupComplete=true;DB.ensure();Auth.user={id:'ux-review',name:'أحمد محمد',role:'admin',active:true,onboardingSeen:true,permissions:{all:true},allowedBranchIds:[]};DB.data.users=[Auth.user];DB.data.company.name='ELHAFEZ TOURISM';document.getElementById('login').classList.add('hidden');document.getElementById('app').classList.remove('hidden');UI.init()}''')
-            result=await page.evaluate('''()=>{
+            result=await page.evaluate('''async()=>{
                 const check=(v,m)=>{if(!v)throw Error(m)}, routes=[];
                 for(const ws of UI.workspaces()){
                     UI.openWorkspace(ws.id);check(document.querySelectorAll('#nav .main-section-nav>.nav-btn').length===UI.workspaces().length+1,'sidebar sections');
@@ -47,7 +47,7 @@ async def main():
                 roleChoice.value='cashier';roleChoice.dispatchEvent(new Event('change',{bubbles:true}));
                 check(costChoice.value==='true','cashier allowed to operate treasury by default');
                 UI.closeModal(true);
-                UI.openPage('receipts');Forms.open('receipt',{partyType:'customer',partyId:'customer-demo'});
+                UI.openPage('receipts');Forms.open('receipt',{partyType:'customer',partyId:'customer-demo'});await new Promise(r=>setTimeout(r,30));
                 let account=document.querySelector('#modalBody [name="creditAccountId"]'),reference=document.querySelector('#modalBody [name="partyRef"]');
                 check(!!account&&!!reference,'shared receipt fields rendered');
                 check(account.closest('.field').hidden&&!account.required,'no redundant counter account on customer receipt');
@@ -56,7 +56,7 @@ async def main():
                 reference.value='customer|customer-demo';Forms.toggleVoucherCounterAccount();
                 check(account.closest('.field').hidden&&!account.required,'customer restored without manual ledger field');
                 UI.closeModal(true);
-                UI.openPage('payments');Forms.open('payment',{partyType:'supplier',partyId:'supplier-demo'});
+                UI.openPage('payments');Forms.open('payment',{partyType:'supplier',partyId:'supplier-demo'});await new Promise(r=>setTimeout(r,30));
                 account=document.querySelector('#modalBody [name="debitAccountId"]');reference=document.querySelector('#modalBody [name="partyRef"]');
                 check(account.closest('.field').hidden&&!account.required,'supplier payment has no redundant counter account');
                 reference.value='other|';Forms.toggleVoucherCounterAccount();
