@@ -142,7 +142,7 @@ step(`NODE TEST BASELINE${withBrowser ? ' + BROWSER' : ''}`, () => {
   const out = r.stdout + r.stderr, summary = JSON.parse(out.trim().split('\n').filter((l) => l.startsWith('{"nodeTotal"')).pop() || '{}');
   const detail = `${summary.nodePass} PASS / ${summary.knownBaselineFailures} KNOWN / ${summary.newRegressions} NEW` + (withBrowser ? '' : '; browser NOT EXECUTED');
   globalThis.__nodeSummary = summary;
-  if (summary.newRegressions > 0 || r.status === 1) { process.stderr.write(out.split('\n').filter((l) => l.startsWith('NEW REGRESSION')).join('\n') + '\n'); return { status: 'FAIL', detail }; }
+  if (summary.newRegressions > 0 || r.status === 1) { process.stderr.write('Node regression details (last 28000 chars):\n' + out.slice(-28000) + '\n'); return { status: 'FAIL', detail }; }
   if (summary.environmentBlockers > 0) return { status: 'ENVIRONMENT BLOCKED', detail: detail + `; ${summary.environmentBlockers} blocker(s) (server build toolchain)` };
   return { status: 'PASS', detail };
 });
