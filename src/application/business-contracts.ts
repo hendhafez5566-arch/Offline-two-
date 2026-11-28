@@ -419,7 +419,7 @@ interface VoucherWorkflowDeps {
         commissions: BusinessCommission[];
     };
     invoices: {
-        allocate(kind: string, partyId: string, currency: string, amount: number, date: string, invoiceId?: string): {
+        allocate(kind: string, partyId: string, currency: string, amount: number, date: string, invoiceId?: string, partyType?: string): {
             allocations: BusinessAllocation[];
             leftBase: number;
         };
