@@ -23,6 +23,8 @@ jobs:
       - run: npm --prefix server ci
       - name: Install browser QA runtime for golden output
         run: pip install -r qa-requirements.txt && python -m playwright install --with-deps chromium
+      - name: Core scope and preserved customer/agent workflows
+        run: node scripts/erp-core-scope-smoke.mjs
       - name: Client typecheck
         run: npm run typecheck
       - name: Build client (esbuild) and server
