@@ -10,7 +10,7 @@ const AccessControl={
  currentUser():AccessUser|undefined{return provider?.user},
  /* re-bind the signed-in user to a fresher record (same user, e.g. after a server refresh) */
  setCurrentUser(user:AccessUser|undefined){if(provider)provider.user=user},
- canViewCosts(){const u=this.currentUser();return !!u && (u.role==='admin'||u.permissions?.all===true||((u.role==='manager'||u.role==='accountant')?u.viewCosts!==false:u.viewCosts===true))},
+ canViewCosts(){const u=this.currentUser();return !!u && (u.role==='admin'||u.permissions?.all===true||((['manager','accountant','cashier','auditor'].includes(String(u.role)))?u.viewCosts!==false:u.viewCosts===true))},
  requireCosts(){if(!this.canViewCosts())throw new Error('غير مسموح مشاهدة التكلفة والربحية')},
  canReadRecord(record:any,page=''){if(!this.can(page||'invoices'))return false;if(this.canViewCosts())return true;return !(record?.kind==='supplier'||record?.partyType==='supplier'||['purchaseorders','suppliers','payments','expenses'].includes(page)||['purchaseOrder','payment','expense','supplierSettlement'].includes(record?.type))},
  can(page:string,action:string='view'){if(!this.canViewCosts()&&['suppliers','purchaseorders','payments','expenses'].includes(page))return false;return provider!.can(page,action)},
