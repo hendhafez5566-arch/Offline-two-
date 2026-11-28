@@ -3,7 +3,7 @@
   "sha256": {
     "docs/refactor/architecture-baseline.json": "6e4d5714c2e6ccc033ad825b4f0f331b512cc1730ce33c2c83c1440c848d6e2d",
     "docs/refactor/part2-module-order.json": "25ade67200a30171128bd92e8d318cb2737c61c146cfda3172c965dac89908a6",
-    "docs/refactor/refactor-baseline.json": "a1baa54447b150b03745b360e76ae6392e86914c1c3ad3c16258c9fac45ab008",
+    "docs/refactor/refactor-baseline.json": "82c4f982303ebe393a3b40ef9a197bc22726a4e52e546f36556d76da81d1fa58",
     "scripts/accounting-constitution-smoke.mjs": "97f1041d525b60ee3d96e6411a043aa29bbfec95e5ad38c4ac133d7eb1a07e53",
     "scripts/accounting-smoke.mjs": "0b3be089bbe2e9b09f8ab2f43094823c5294293b03fb79c5ebe7daf647b6a943",
     "scripts/action-integrity-smoke.mjs": "c86e2c68094ef66c2b9b6dcc734db70d0e2a29ae638d9849aef879adb943facd",
@@ -90,7 +90,9 @@
     "scripts/v32565-party-transactions-report-smoke.mjs": "ad735688dc6726f46edee4bf3506e3008f4403d70f99700fe0c652eef3ceb454",
     "scripts/v32566-party-transactions-dynamic-filters-smoke.mjs": "e1d28c0e613d76f295bfa2db11a19dbbec322180b4b590a1b1ea26edc5b0b72a",
     "scripts/v32569-eight-cases-smoke.mjs": "b647eb4d3fa84184a8e83de2e36a4591923ef31c9db675b2efc92a99ca8004ee",
+    "scripts/v32569-indexeddb-failure-browser-smoke.py": "d3d8b5d46f17a362fd0986bbdf935a3818a1bb6456b6eeac53de6ac5fad45935",
     "scripts/v3257-security-release-smoke.mjs": "1fcde7510c074fd05b33a9df0ac63537d2b5ae9a957c60fcae045fcabed3f174",
+    "scripts/v32570-storage-rollback-browser-smoke.py": "0042c7fd521554f7d98f28993e680584bb36db8031dcd78ca330ad4f38891eca",
     "scripts/v3258-structural-hardening-smoke.mjs": "b98909bed98177c3ee802dd189b8094dbc9195c61a3203c7b0d583b59106c9cc",
     "scripts/v3259-customer-type-structure-smoke.mjs": "e4e2e2179ff8969e67a22cc26e5fd1cdb2b6219d494eab0c3527112a2742e7e7",
     "scripts/v70-governance-smoke.mjs": "73ec253c95958ed6c73bda1686d4ddc054dc86f0b45cb3b712f1270496ed9709",
