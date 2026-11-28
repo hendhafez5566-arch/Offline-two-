@@ -7,6 +7,7 @@ const VoucherWorkflows = {
         return d.transactions.atomic('addReceipt', () => {
             const amt = BusinessValues.number(o.amount), ptype = o.partyType || 'customer', pid = o.partyId || '', date = o.date || d.clock.today(), cur = o.currency || d.repository.baseCurrency(), meta = VoucherRules.paymentMeta(o);
             VoucherRules.validateReceipt(amt, ptype, pid, o);
+            VoucherRules.assertUniqueReference(d.repository.receipts, meta, o, ptype, pid, date);
             let t: BusinessTreasury | null = null;
             if (meta.paymentMethod !== 'cheque') {
                 t = BusinessValues.find(d.repository.treasuries, o.treasuryId);
@@ -48,6 +49,7 @@ const VoucherWorkflows = {
         return d.transactions.atomic('addPayment', () => {
             const amt = BusinessValues.number(o.amount), ptype = o.partyType || 'supplier', pid = o.partyId || '', date = o.date || d.clock.today(), cur = o.currency || d.repository.baseCurrency(), meta = VoucherRules.paymentMeta(o);
             VoucherRules.validatePayment(amt, ptype, pid, o);
+            VoucherRules.assertUniqueReference(d.repository.payments, meta, o, ptype, pid, date);
             const cashBase = d.money.toBase(amt, cur, date);
             if (ApprovalRules.needsPaymentApproval(ignoreApproval, () => d.repository.approvalPayments(), () => d.actor(), () => cashBase)) {
                 const ap = d.approval.create('payment', {
