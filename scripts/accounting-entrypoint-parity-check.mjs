@@ -293,6 +293,31 @@ run('legitimate manual expense reclassification remains available',()=>{
  return {legitimateAdjustment:true};
 });
 
+
+run('postdated customer cheque cannot clear before maturity and clears exactly once',()=>{
+ const c=Transactions.addCustomer({name:'شيك تحصيل',type:'company'}),bank=Transactions.createTreasury({name:'بنك تحصيل الشيك',type:'bank',currency:'EGP',opening:0,date,silent:true}),inv=invoice(c,50000);
+ const tomorrow=new Date(Date.parse(date+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+ const r=Transactions.addReceipt({date,partyType:'customer',partyId:c.id,treasuryId:bank.id,amount:30000,currency:'EGP',invoiceId:inv.id,paymentMethod:'cheque',referenceNo:'CHK-10001',bankName:'بنك العميل',valueDate:tomorrow});
+ const ch=DB.data.cheques.find(x=>x.voucherId===r.id);
+ assert(ch&&ch.status==='received','cheque entered into custody');
+ const bankBefore=Accounting.treasuryBalance(bank.id),count=DB.data.journals.length;
+ let early=false,depositEarly=false;
+ try{Transactions.clearCheque(ch.id,bank.id,date)}catch(e){early=/قبل تاريخ استحقاقه/.test(String(e.message))}
+ try{Transactions.depositCheque(ch.id,bank.id,yesterday)}catch(e){depositEarly=/بتاريخ سابق/.test(String(e.message))}
+ assert(early&&depositEarly&&DB.data.journals.length===count&&ch.status==='received','early cheque posting denied with no ledger mutation');
+ within(Accounting.treasuryBalance(bank.id),bankBefore,'uncleared cheque does not change bank balance');
+ Transactions.depositCheque(ch.id,bank.id,date);
+ assert(ch.status==='deposited','cheque deposit status');
+ Transactions.clearCheque(ch.id,bank.id,tomorrow);
+ assert(ch.status==='cleared','cheque cleared on due date');
+ within(Accounting.treasuryBalance(bank.id)-bankBefore,30000,'bank debited once upon cheque clearance');
+ compare(inv,20000,'invoice after cheque clearance');
+ const after=DB.data.journals.length;let repeat=false;
+ try{Transactions.clearCheque(ch.id,bank.id,tomorrow)}catch(e){repeat=/الشيك غير متاح/.test(String(e.message))}
+ assert(repeat&&DB.data.journals.length===after,'cannot clear cheque twice');
+ return {postdatedGuard:true,bankCreditOnClear:30000};
+});
+
 const failed=results.filter(x=>x.status==='FAIL');
 console.log(JSON.stringify({total:results.length,passed:results.length-failed.length,failed:failed.length,results},null,2));
 if(failed.length)process.exit(1);
