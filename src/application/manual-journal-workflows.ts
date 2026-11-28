@@ -14,6 +14,7 @@ const ManualJournalWorkflows = {
     },
     updateDraft(deps: ManualJournalWorkflowDeps, id: string, o: ManualJournalFields) {
         const x = BusinessValues.find(deps.repository.manualJournalDrafts, id);
+        if (!x) throw new Error('المسودة غير موجودة');
         ManualJournalRules.editable(x);
         ManualJournalRules.protectAutomaticAccounts(o.lines || x.lines, deps.accounting.isProtectedAccount);
         Object.assign(x, {
@@ -23,6 +24,7 @@ const ManualJournalWorkflows = {
     },
     postDraft(deps: ManualJournalWorkflowDeps, id: string) {
         const x = BusinessValues.find(deps.repository.manualJournalDrafts, id);
+        if (!x) throw new Error('مسودة القيد غير متاحة');
         ManualJournalRules.postable(x);
         ManualJournalRules.protectAutomaticAccounts(x.lines, deps.accounting.isProtectedAccount);
         const j = deps.accounting.post({
