@@ -797,6 +797,7 @@ interface ManualJournalWorkflowDeps {
     };
     persistence: ActionPersistencePort;
     accounting: {
+        isProtectedAccount(id: string): boolean;
         post(input: BusinessJournalInput): {
             id: string;
         };
