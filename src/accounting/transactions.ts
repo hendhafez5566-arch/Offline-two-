@@ -71,9 +71,28 @@ const Transactions: any = {
  },
 
  consumeAdvanceSources(kind: string,ptype,pid,currency: string,amount: number,sourceId='',asOfDate=''){
+ // Advances arise from unallocated vouchers AND post-payment credit notes.
+ // Date-scoped GL is the authority: a future advance cannot fund a backdated refund.
+ const available=kind==='supplier'?N(Accounting.supplierAdvance(pid,'',asOfDate)[currency]):N(Accounting.customerAdvance(ptype,pid,'',asOfDate)[currency]);
+ if(amount>available+0.01)throw new Error('المقدم المتاح من قيود سابقة لا يكفي للتسوية في التاريخ المحدد');
  const sources=(kind==='supplier'?DB.data.payments:DB.data.receipts).filter(v=>live(v)&&v.partyId===pid&&v.partyType===ptype&&v.currency===currency&&(!sourceId||v.id===sourceId)&&(!asOfDate||v.date<=asOfDate)).sort((a,b)=>S(a.date).localeCompare(S(b.date))||S(a.createdAt).localeCompare(S(b.createdAt))),out=[];let left=amount;
  for(const v of sources){const use=Money.round(Math.min(left,this.voucherUnallocatedUnits(v)),currency);if(use>0){out.push({voucherId:v.id,amount:use,currency});left=Money.round(left-use,currency)}if(left<=EPS)break}
- if(left>0.01)throw new Error('المقدم المتاح من سندات سابقة لا يكفي للتسوية في التاريخ المحدد');return out
+ if(left>0.01&&sourceId)throw new Error('المقدم المرتبط بالسند المحدد لا يكفي للتسوية');
+ // A credit note issued AFTER paying an invoice moves the paid part to an advance.
+ // Attribute that portion to the credit-note ID instead of falsely requiring another cash voucher.
+ if(left>0.01){
+  const adjustments=(DB.data.invoiceAdjustments||[]).filter(a=>live(a)&&a.kind===(kind==='supplier'?'supplier':'customer')&&a.partyId===pid&&(a.partyType||(a.kind==='supplier'?'supplier':'customer'))===ptype&&a.currency===currency&&N(a.advanceEffect)>EPS&&(!asOfDate||a.date<=asOfDate)).sort((a,b)=>S(a.date).localeCompare(S(b.date))||S(a.id).localeCompare(S(b.id)));
+  for(const a of adjustments){
+   const used=[...DB.data.receipts,...DB.data.payments,...(DB.data.customerSettlements||[]),...(DB.data.supplierSettlements||[])].filter(live).flatMap(x=>x.advanceConsumptions||[]).filter(x=>x.invoiceAdjustmentId===a.id).reduce((sum,x)=>sum+N(x.amount),0);
+   const use=Money.round(Math.min(left,Math.max(0,N(a.advanceEffect)-used)),currency);
+   if(use>0){out.push({invoiceAdjustmentId:a.id,amount:use,currency});left=Money.round(left-use,currency)}
+   if(left<=EPS)break
+  }
+ }
+ // Legacy opening balances can have a real advance in the GL without a receipt or credit-note record.
+ // Keep the remainder explicitly identifiable rather than losing the accounting source distinction.
+ if(left>0.01)out.push({sourceType:'ledger-opening',amount:left,currency});
+ return out
  },
  addReceipt(o){return DB.atomic('addReceipt',()=>{const consumptions=o.partyType==='supplierAdvance'?this.consumeAdvanceSources('supplier','supplier',o.partyId,o.currency||DB.data.settings.baseCurrency,N(o.amount),o.sourceVoucherId||'',o.date||today()):[];const future=byId(DB.data.invoices,o.invoiceId);const pending=future&&future.kind==='customer'&&future.partyId===o.partyId&&(future.partyType||'customer')===(o.partyType||'customer')&&future.date>(o.date||today())?future:null;const r=VoucherWorkflows.addReceipt(composeLegacyVoucherDeps(),pending?{...o,asAdvance:true}:o);Object.assign(r,{baseRate:Currency.rate(r.currency,r.date),advanceConsumptions:consumptions});if(pending){r.pendingInvoiceId=pending.id;this.applyPendingInvoiceAdvances(pending)}return r})},
  addPayment(o,{ignoreApproval=false}={}){return DB.atomic('addPayment',()=>{const consumptions=['customerAdvance','agentAdvance'].includes(o.partyType)?this.consumeAdvanceSources('customer',o.partyType==='agentAdvance'?'agent':'customer',o.partyId,o.currency||DB.data.settings.baseCurrency,N(o.amount),o.sourceVoucherId||'',o.date||today()):[];const future=byId(DB.data.invoices,o.invoiceId);const pending=future&&future.kind==='supplier'&&future.partyId===o.partyId&&(o.partyType||'supplier')==='supplier'&&future.date>(o.date||today())?future:null;const p=VoucherWorkflows.addPayment(composeLegacyVoucherDeps(),pending?{...o,forceSupplierAdvance:true}:o,{ignoreApproval});if('id' in p){Object.assign(p,{baseRate:Currency.rate(p.currency,p.date),advanceConsumptions:consumptions});if(pending){p.pendingInvoiceId=pending.id;this.applyPendingInvoiceAdvances(pending)}}return p})},
