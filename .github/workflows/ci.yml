@@ -42,6 +42,9 @@ jobs:
       - name: Release gate (aggregate)
         run: npm run release:check
   browser:
+    # Run browser acceptance even if the separate legacy-history release gate is blocked.
+    # This does not mark the workflow green: any failed gate still fails CI.
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     needs: verify
     steps:
@@ -58,6 +61,10 @@ jobs:
       - run: npm ci
       - run: npm --prefix server ci
       - run: pip install -r qa-requirements.txt && python -m playwright install --with-deps chromium
+      - name: Build app for isolated ERP browser review
+        run: npm run build
+      - name: Six-workspace UX, quotation/PO forms, role and mobile acceptance
+        run: python scripts/erp-ux-browser-acceptance.py
       - name: Golden print output (invoices, vouchers, statements must stay byte-identical)
         run: npm run test:golden
       - name: Release gate including browser acceptance
