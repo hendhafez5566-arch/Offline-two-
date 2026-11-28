@@ -129,7 +129,7 @@ function composeLegacyVoucherDeps(): VoucherWorkflowDeps {
             }
         },
         invoices: {
-            allocate: (kind, partyId, currency, amount, date, invoiceId) => Invoices.allocate(kind, partyId, currency, amount, date, invoiceId), refresh: invoice => Invoices.refresh(invoice)
+            allocate: (kind, partyId, currency, amount, date, invoiceId, partyType) => Invoices.allocate(kind, partyId, currency, amount, date, invoiceId, partyType), refresh: invoice => Invoices.refresh(invoice)
         }, accounting: {
             postValued:input=>Accounting.postWithFx(input),post: input => Accounting.post(input), reverse: (type, id, reason) => Accounting.reverse(type, id, reason), documentStatus: (type, id, status) => Accounting.documentStatus(type, id, status), ensureTreasuryAccount: treasury => Accounting.ensureTreasuryAccount(treasury), validateTreasury: (id, amount) => Accounting.validateTreasury(id, amount), supplierAdvance: id => Accounting.supplierAdvance(id), customerAdvance: (type, id) => Accounting.customerAdvance(type, id)
         },
