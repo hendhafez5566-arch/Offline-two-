@@ -389,6 +389,33 @@ run('credit note remains nonreversible while its refund source is referenced des
  return {refunded:500,creditNotes:2,linkedReversalGuard:true};
 });
 
+
+run('cash count cannot create a negative treasury and only posts real variance once',()=>{
+ const cash=createTreasury(),initial=Accounting.treasuryBalance(cash.id),before=DB.data.journals.length;
+ let negative=false,invalid=false;
+ try{Transactions.cashCount({treasuryId:cash.id,date,actual:-500,postDifference:'yes'})}catch(e){negative=/غير سالب/.test(String(e.message))}
+ try{Transactions.cashCount({treasuryId:cash.id,date,actual:'abc',postDifference:'yes'})}catch(e){invalid=/غير سالب/.test(String(e.message))}
+ assert(negative&&invalid&&DB.data.journals.length===before,'invalid count cannot post fabricated cash shortage');
+ const counted=Transactions.cashCount({treasuryId:cash.id,date,actual:initial-1000,postDifference:'yes',note:'فرق جرد فعلي بقرار المراجع'});
+ assert(counted.differencePosted&&counted.status==='posted','cash count difference was recorded');
+ within(Accounting.treasuryBalance(cash.id),initial-1000,'cash count treasury now equals physical balance');
+ assert(balance('cash-count',counted.id)===1,'cash shortage booked once to expense');
+ const after=DB.data.journals.length;
+ const recounted=Transactions.cashCount({treasuryId:cash.id,date,actual:initial-1000,postDifference:'yes'});
+ assert(!recounted.differencePosted&&DB.data.journals.length===after,'second identical count does not double charge shortage');
+ return {shortage:1000,noDuplicateShortage:true,negativeBlocked:true};
+});
+run('bank reconciliation refuses malformed statement balance without changing books',()=>{
+ const bank=Transactions.createTreasury({name:'بنك لا يقبل كشف خاطئ',type:'bank',currency:'EGP',opening:6000,date,silent:true}),before=DB.data.journals.length,entries=DB.data.bankReconciliations.length;
+ let blank=false,invalid=false;
+ try{Transactions.reconcileBank({treasuryId:bank.id,date,statementBalance:''})}catch(e){blank=/رصيد كشف البنك/.test(String(e.message))}
+ try{Transactions.reconcileBank({treasuryId:bank.id,date,statementBalance:'not-a-number'})}catch(e){invalid=/رصيد كشف البنك/.test(String(e.message))}
+ assert(blank&&invalid&&DB.data.journals.length===before&&DB.data.bankReconciliations.length===entries,'invalid bank statement cannot create reconciliation');
+ const valid=Transactions.reconcileBank({treasuryId:bank.id,date,statementBalance:6000});
+ assert(valid.status==='matched'&&DB.data.journals.length===before,'valid matching statement never posts artificial income/expense');
+ return {invalidBalancesRejected:true,matched:true};
+});
+
 const failed=results.filter(x=>x.status==='FAIL');
 console.log(JSON.stringify({total:results.length,passed:results.length-failed.length,failed:failed.length,results},null,2));
 if(failed.length)process.exit(1);
