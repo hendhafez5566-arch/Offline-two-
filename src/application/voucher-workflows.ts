@@ -15,7 +15,7 @@ const VoucherWorkflows = {
             }
             const requestedDraft = ['customer', 'agent'].includes(ptype) && o.invoiceId ? d.pendingDraftInvoice('customer', ptype, pid, cur, o.invoiceId) : null, allocRes = ['customer', 'agent'].includes(ptype) ? (o.asAdvance ? {
                 allocations: [], leftBase: d.money.toBase(amt, cur, date)
-            } : d.invoices.allocate('customer', pid, cur, amt, date, requestedDraft ? '' : o.invoiceId)) : {
+            } : d.invoices.allocate('customer', pid, cur, amt, date, requestedDraft ? '' : o.invoiceId, ptype)) : {
                 allocations: [], leftBase: d.money.toBase(amt, cur, date)
             }, allocations = allocRes.allocations, pendingDraft = requestedDraft || (['customer', 'agent'].includes(ptype) && !o.invoiceId && allocRes.leftBase > 0.01 ? d.pendingDraftInvoice('customer', ptype, pid, cur) : null), r = {
                 id: d.clock.id(), no: d.clock.next('receipt', date), date, partyType: ptype, partyId: pid, treasuryId: t?.id || o.treasuryId || '', amount: amt, currency: cur, note: o.note || '', status: 'posted', allocations, pendingInvoiceId: pendingDraft?.id || '', ...meta, createdAt: d.clock.now()
@@ -66,7 +66,7 @@ const VoucherWorkflows = {
                 const tAmt = cashBase / d.money.rate(t.currency, date);
                 d.accounting.validateTreasury(t.id, tAmt);
             }
-            const forceAdvance = ptype === 'supplier' && o.forceSupplierAdvance === true, requestedDraft = !forceAdvance && ptype === 'supplier' && o.invoiceId ? d.pendingDraftInvoice('supplier', 'supplier', pid, cur, o.invoiceId) : null, allocRes = ptype === 'supplier' && !forceAdvance ? d.invoices.allocate('supplier', pid, cur, amt, date, requestedDraft ? '' : o.invoiceId) : {
+            const forceAdvance = ptype === 'supplier' && o.forceSupplierAdvance === true, requestedDraft = !forceAdvance && ptype === 'supplier' && o.invoiceId ? d.pendingDraftInvoice('supplier', 'supplier', pid, cur, o.invoiceId) : null, allocRes = ptype === 'supplier' && !forceAdvance ? d.invoices.allocate('supplier', pid, cur, amt, date, requestedDraft ? '' : o.invoiceId, 'supplier') : {
                 allocations: [], leftBase: cashBase
             }, allocations = allocRes.allocations, pendingDraft = !forceAdvance && (requestedDraft || (ptype === 'supplier' && !o.invoiceId && allocRes.leftBase > 0.01 ? d.pendingDraftInvoice('supplier', 'supplier', pid, cur) : null)), p = {
                 id: d.clock.id(), no: d.clock.next('payment', date), date, branchId: d.branchId(), partyType: ptype, partyId: pid, treasuryId: t?.id || o.treasuryId || '', amount: amt, currency: cur, note: o.note || '', status: 'posted', allocations, pendingInvoiceId: pendingDraft?.id || '', sourceType: o.sourceType || '', sourceId: o.sourceId || '', sourceScheduleId: o.sourceScheduleId || '', sourceLabel: o.sourceLabel || '', ...meta, commissionId: o.commissionId || '', agentSettlement: o.agentSettlement ? d.clock.clone(o.agentSettlement) : null, createdAt: d.clock.now()
