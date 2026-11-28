@@ -259,6 +259,40 @@ run('invalid credit note kind and backdated note do not post GL',()=>{
  return {kindBlocked:true,backdateBlocked:true,reasonRequired:true};
 });
 
+
+run('manual journal cannot duplicate an already invoiced customer receivable',()=>{
+ const c=Transactions.addCustomer({name:'حساب لا يقبل قيد يدوي',type:'company'}),i=invoice(c,50000),t=createTreasury();
+ receipt(c,t,30000,i.id);compare(i,20000,'before attempted manual AR');
+ const before=DB.data.manualJournalDrafts.length,journals=DB.data.journals.length;
+ let rejected=false;try{globalThis.ManualJournal.createDraft({date,memo:'تحصيل ثاني خطأ',lines:[{accountId:'1200',debit:30000,partyType:'customer',partyId:c.id,currency:'EGP'},{accountId:'4200',credit:30000,currency:'EGP'}]})}catch(e){rejected=/محجوز للمستندات النظامية/.test(String(e.message))}
+ assert(rejected&&DB.data.manualJournalDrafts.length===before&&DB.data.journals.length===journals,'manual duplicate AR must be blocked');
+ within(Accounting.partyReceivable('customer',c.id).EGP,20000,'AR unchanged after manual attempt');
+ return {manualARBlocked:true};
+});
+run('manual journal rejects treasury and protects legacy imported draft during posting',()=>{
+ const t=createTreasury(),protectedAccount=Accounting.treasuryAccountId(t.id);
+ const before=DB.data.manualJournalDrafts.length;
+ let rejected=false,recurring=false,postBlocked=false;
+ try{globalThis.ManualJournal.createDraft({date,memo:'محاولة تعديل خزنة',lines:[{accountId:protectedAccount,debit:1000,currency:'EGP',treasuryId:t.id},{accountId:'4200',credit:1000,currency:'EGP'}]})}catch(e){rejected=/محجوز للمستندات النظامية/.test(String(e.message))}
+ try{globalThis.ManualJournal.addRecurring({name:'تكرار خزنة خاطئ',memo:'تكرار',date,lines:[{accountId:'1200',debit:200,currency:'EGP'},{accountId:'4200',credit:200,currency:'EGP'}]})}catch(e){recurring=/محجوز للمستندات النظامية/.test(String(e.message))}
+ const legacy={id:'legacy-control-draft',no:'MJ-OLD',date,memo:'ترحيل قيد مستورد غير سليم',status:'draft',lines:[{accountId:protectedAccount,debit:1000,currency:'EGP',treasuryId:t.id},{accountId:'4200',credit:1000,currency:'EGP'}]};
+ DB.data.manualJournalDrafts.push(legacy);const journals=DB.data.journals.length;
+ try{globalThis.ManualJournal.postDraft(legacy.id)}catch(e){postBlocked=/محجوز للمستندات النظامية/.test(String(e.message))}
+ assert(rejected&&recurring&&postBlocked&&DB.data.journals.length===journals&&legacy.status==='draft','manual controls must be blocked on every pathway');
+ assert(DB.data.manualJournalDrafts.length===before+1,'historical imported draft preserved rather than deleted');
+ return {treasuryProtected:true,importedDraftNotPosted:true};
+});
+run('legitimate manual expense reclassification remains available',()=>{
+ const before=DB.data.journals.length;
+ const m=globalThis.ManualJournal.createDraft({date,memo:'نقل تصنيف مصروف',lines:[{accountId:'5200',debit:500,currency:'EGP'},{accountId:'5700',credit:500,currency:'EGP'}]});
+ const j=globalThis.ManualJournal.postDraft(m.id);
+ assert(j.id&&DB.data.journals.length===before+1&&m.status==='posted','legitimate manual journal must post once');
+ assert(balance('manual',m.id)===1,'manual reclass journal balanced');
+ globalThis.ManualJournal.reverse(m.id,'إلغاء قيد اختبار');
+ assert(m.status==='void','reclassification reversible, not deleted');
+ return {legitimateAdjustment:true};
+});
+
 const failed=results.filter(x=>x.status==='FAIL');
 console.log(JSON.stringify({total:results.length,passed:results.length-failed.length,failed:failed.length,results},null,2));
 if(failed.length)process.exit(1);
