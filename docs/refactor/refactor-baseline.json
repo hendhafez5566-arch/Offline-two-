@@ -524,6 +524,16 @@
       "file": "scripts/v32469-browser-smoke.py",
       "status": "ENVIRONMENT BLOCKER",
       "exit": 1
+    },
+    {
+      "file": "scripts/v32569-indexeddb-failure-browser-smoke.py",
+      "status": "PASS",
+      "exit": 0
+    },
+    {
+      "file": "scripts/v32570-storage-rollback-browser-smoke.py",
+      "status": "PASS",
+      "exit": 0
     }
   ]
 }
