@@ -428,7 +428,7 @@ interface VoucherWorkflowDeps {
     accounting: BusinessAccountingPort & {
         postValued(input:BusinessJournalInput):unknown;
         ensureTreasuryAccount(treasury: BusinessTreasury): string;
-        validateTreasury(id: string, amount: number, date?: string): unknown;
+        validateTreasury(id: string, amount: number): unknown;
         supplierAdvance(id: string): Record<string, number>;
         customerAdvance(type: string, id: string): Record<string, number>;
     };
@@ -841,7 +841,7 @@ interface TransferWorkflowDeps {
     };
     accounting: BusinessAccountingPort & {
         carryingRate(treasury:BusinessTreasury,date:string):number;
-        validateTreasury(id: string, amount: number): unknown;
+        validateTreasury(id: string, amount: number, date?: string): unknown;
         ensureTreasuryAccount(treasury: BusinessTreasury): string;
     };
 }
