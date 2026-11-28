@@ -38,6 +38,15 @@ async def main():
                 check(more&&!more.open,'purchase order optional fields initially folded');
                 check(!!more.querySelector('[name="externalRef"]'),'supplier reference retained');
                 UI.closeModal(true);
+                UI.openPage('users');Forms.open('user');
+                const roleChoice=document.querySelector('#modalBody [name="role"]'),costChoice=document.querySelector('#modalBody [name="viewCosts"]');
+                check(!!roleChoice&&!!costChoice,'role and cost permission selectors');
+                check(roleChoice.value==='accountant'&&costChoice.value==='true','new accountant default');
+                roleChoice.value='sales';roleChoice.dispatchEvent(new Event('change',{bubbles:true}));
+                check(costChoice.value==='false','new salesperson cannot inherit cost visibility');
+                roleChoice.value='cashier';roleChoice.dispatchEvent(new Event('change',{bubbles:true}));
+                check(costChoice.value==='true','cashier allowed to operate treasury by default');
+                UI.closeModal(true);
                 UI.openPage('customers');const host=document.getElementById('pages');
                 host.innerHTML=UI.table(['الاسم','القيمة','الإجراءات'],Array.from({length:31},(_,i)=>`<tr><td>عميل ${i}</td><td>${i}</td><td>فتح</td></tr>`));
                 const card=host.querySelector('.table-card'), table=card.querySelector('table'), input=card.querySelector('[data-ui-table-column="1"]');
