@@ -55,14 +55,14 @@ step('TEST INVENTORY + PINS', () => {
   check(JSON.stringify(discover()) === JSON.stringify(baseline.tests.map((t) => t.file)), 'Node inventory drifted from the pinned 79 tests');
   check(baseline.tests.length === 79, 'Exactly 79 pinned Node tests');
   check(JSON.stringify(discover(root, '-browser-smoke.py')) === JSON.stringify(baseline.browser.map((t) => t.file)), 'Browser inventory drifted');
-  check(baseline.browser.length === 6, 'Exactly six browser tests');
+  check(baseline.browser.length === 8, 'Exactly eight browser tests');
   const pins = JSON.parse(read('docs/refactor/part2-pins.json')).sha256;
   const bad = Object.entries(pins).filter(([f, h]) => !fs.existsSync(path.join(root, f)) || sha(f) !== h).map(([f]) => f);
   check(bad.length === 0, `pinned file changed: ${bad.slice(0, 4).join(', ')}${bad.length > 4 ? ' …' : ''} (intentional changes must update docs/refactor/part2-pins.json in the same review)`);
   const missing = [...baseline.tests, ...baseline.browser].filter((t) => !(t.file in pins));
   check(missing.length === 0, `test not pinned: ${missing[0]?.file}`);
   check(read('.gitignore') === 'node_modules/\n.env\n.env.*\n!.env.example\n*SECRETS*.txt\n*.log\n.DS_Store\n', 'Exact .gitignore');
-  return { status: 'PASS', detail: `79 node + 6 browser tests, ${Object.keys(pins).length} pinned files` };
+  return { status: 'PASS', detail: `79 node + 8 browser tests, ${Object.keys(pins).length} pinned files` };
 });
 
 // ---- 3. Package scripts, pinned toolchain, lockfile sync, CI ----------------------------------------------------------
