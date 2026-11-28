@@ -42,6 +42,7 @@ const ManualJournalWorkflows = {
     reverse(deps: ManualJournalWorkflowDeps, id: string, reason: string) {
         const x = BusinessValues.find(deps.repository.manualJournalDrafts, id);
         ManualJournalRules.reversible(x);
+        if(!BusinessValues.text(reason).trim())throw new Error('سبب عكس قيد اليومية مطلوب');
         deps.accounting.reverse('manual', x.id, reason);
         x.status = 'void';
         x.voidReason = reason;
