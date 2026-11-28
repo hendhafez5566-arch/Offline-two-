@@ -483,7 +483,7 @@ function composeLegacyTransferDeps(): TransferWorkflowDeps {
         }, money: {
             ...composeBusinessMoney(), convert: (amount, from, to, date) => Currency.convert(amount, from, to, date)
         }, accounting: {
-            carryingRate:(t,date)=>Accounting.positionRate(Accounting.treasuryAccountId(t.id),'','',t.currency,date),post: input => Accounting.post(input), reverse: (type, id, reason) => Accounting.reverse(type, id, reason), documentStatus: (type, id, status) => Accounting.documentStatus(type, id, status), validateTreasury: (id, amount) => Accounting.validateTreasury(id, amount), ensureTreasuryAccount: treasury => Accounting.ensureTreasuryAccount(treasury)
+            carryingRate:(t,date)=>Accounting.positionRate(Accounting.treasuryAccountId(t.id),'','',t.currency,date),post: input => Accounting.post(input), reverse: (type, id, reason) => Accounting.reverse(type, id, reason), documentStatus: (type, id, status) => Accounting.documentStatus(type, id, status), validateTreasury: (id, amount, date) => Accounting.validateTreasury(id, amount, date), ensureTreasuryAccount: treasury => Accounting.ensureTreasuryAccount(treasury)
         }
     };
 }
