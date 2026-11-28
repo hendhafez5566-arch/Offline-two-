@@ -78,6 +78,28 @@ jobs:
         run: npm run test:golden
       - name: Release gate including browser acceptance
         run: npm run release:check -- --with-browser
+  regression-diagnostics:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm --prefix server ci
+      - name: Compile client and server, then sync Android bundle
+        run: npm run build && npx cap copy android
+      - name: Run the five financial, traveler, and packaging regressions with full evidence
+        shell: bash
+        run: |
+          failed=0
+          for test in customer-parity-smoke.mjs mobile-android-smoke.mjs v32482-traveler-cleanup-runtime-smoke.mjs v32483-mobile-refresh-filter-traveler-smoke.mjs v32569-eight-cases-smoke.mjs; do
+            echo "::group::$test"
+            node "scripts/$test" || failed=1
+            echo "::endgroup::"
+          done
+          exit "$failed"
   # Style gate (Prettier + ESLint). Dormant until the one-time tooling install is committed
   # (docs/refactor/PART3_TOOLING_SETUP.md). Enable it by creating the repository variable STYLE_GATE=on.
   style:
