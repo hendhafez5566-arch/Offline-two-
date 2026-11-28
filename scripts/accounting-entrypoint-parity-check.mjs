@@ -128,6 +128,118 @@ run('advances are separate from invoices in customer, supplier and agent views',
  assert(globalThis.CleanPages.agents().includes('له مقدم'),'agent list must show advance');
  return {customerAdvance:10000,supplierAdvance:7000,agentAdvance:2000};
 });
+
+const AdvancedAccounting=globalThis.AdvancedAccounting;
+const yesterday=new Date(Date.parse(date+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+run('writeoff 20k of remaining 50k invoice after 30k receipt, then reverse',()=>{
+ const c=Transactions.addCustomer({name:'شطب رصيد حقيقي',type:'company'}),t=createTreasury(),i=invoice(c,50000);
+ receipt(c,t,30000,i.id);compare(i,20000,'before writeoff');
+ const before=Accounting.accountBalance('5700').net;
+ const x=AdvancedAccounting.customerWriteOff({customerId:c.id,amount:20000,currency:'EGP',date,invoiceId:i.id,reason:'دين معدوم مؤكّد'});
+ compare(i,0,'after writeoff');within(Accounting.partyReceivable('customer',c.id).EGP,0,'bad debt closes only remaining AR');
+ within(Accounting.accountBalance('5700').net-before,20000,'bad-debt expense debit');
+ assert(x.invoiceAllocations.length===1&&x.invoiceAllocations[0].invoiceId===i.id,'writeoff allocated to targeted invoice');
+ assert(balance('customer-settlement',x.id)===1,'one balanced bad-debt journal');
+ AdvancedAccounting.reverseSettlement('customer',x.id,'عكس اختبار الدين المعدوم');
+ compare(i,20000,'after bad-debt reversal');within(Accounting.partyReceivable('customer',c.id).EGP,20000,'bad-debt reversal restores receivable');
+ within(Accounting.accountBalance('5700').net,before,'bad-debt expense reversal');
+ return {badDebtExpense:20000,remainingAfterReversal:20000};
+});
+run('reject writeoff amount larger than selected invoice without changing general ledger',()=>{
+ const c=Transactions.addCustomer({name:'شطب تجاوز فاتورة',type:'individual'}),i1=invoice(c,10000),i2=invoice(c,30000),before=DB.data.journals.length;
+ let rejected=false;
+ try{AdvancedAccounting.customerWriteOff({customerId:c.id,amount:20000,currency:'EGP',date,invoiceId:i1.id})}catch(e){rejected=/الشطب يجب أن يغطي/.test(String(e.message))}
+ assert(rejected,'over-allocation should be rejected before journal');
+ assert(DB.data.journals.length===before,'no extra accounting entries after rejected writeoff');
+ compare(DB.data.invoices.find(x=>x.id===i1.id),10000,'first invoice unchanged');
+ compare(DB.data.invoices.find(x=>x.id===i2.id),30000,'other invoice unchanged');
+ within(Accounting.partyReceivable('customer',c.id).EGP,40000,'no inaccurate AR');
+ return {blocked:true};
+});
+run('reject writeoff backdated before invoice while AR exists today',()=>{
+ const c=Transactions.addCustomer({name:'شطب بتاريخ غير صحيح',type:'individual'}),i=invoice(c,5000),before=DB.data.journals.length;
+ let rejected=false;
+ try{AdvancedAccounting.customerWriteOff({customerId:c.id,amount:5000,currency:'EGP',date:yesterday,invoiceId:i.id})}catch(e){rejected=/قبل تاريخ إصدارها|الشطب يجب أن يغطي/.test(String(e.message))}
+ assert(rejected,'historically impossible writeoff must be rejected');
+ assert(DB.data.journals.length===before,'no backdated writeoff journal created');
+ compare(DB.data.invoices.find(x=>x.id===i.id),5000,'invoice preserved');
+ return {blocked:true};
+});
+run('reject writeoff booked to revenue account',()=>{
+ const c=Transactions.addCustomer({name:'حساب شطب خاطئ',type:'individual'}),i=invoice(c,9000),before=DB.data.journals.length;
+ let rejected=false;
+ try{AdvancedAccounting.customerWriteOff({customerId:c.id,amount:3000,currency:'EGP',date,invoiceId:i.id,expenseAccountId:'4200'})}catch(e){rejected=/حساب مصروف/.test(String(e.message))}
+ assert(rejected&&DB.data.journals.length===before,'writeoff cannot debit revenue');
+ return {blocked:true};
+});
+run('reject advanced customer settlement dated before invoice or before originating payment',()=>{
+ const c=Transactions.addCustomer({name:'تسوية مقدم مستقبلية',type:'company'}),t=createTreasury();
+ const advance=receipt(c,t,10000);
+ const i=invoice(c,50000);
+ const before=DB.data.journals.length;
+ let early=false;
+ try{AdvancedAccounting.applyCustomerAdvance({invoiceId:i.id,amount:5000,date:yesterday})}catch(e){early=/قبل تاريخ إصدارها/.test(String(e.message))}
+ assert(early,'advance cannot be applied before invoice date');
+ assert(DB.data.journals.length===before,'no illegal advance journal');
+ const refundBefore=DB.data.payments.length;
+ let future=false;
+ try{Transactions.addPayment({date:yesterday,partyType:'customerAdvance',partyId:c.id,treasuryId:t.id,amount:2000,currency:'EGP',paymentMethod:'cash'})}catch(e){future=/سندات سابقة/.test(String(e.message))}
+ assert(future&&DB.data.payments.length===refundBefore,'refund cannot consume payment from the future');
+ within(Accounting.customerAdvance('customer',c.id).EGP,10000,'advance maintained after failed backdating');
+ return {backdatingBlocked:true};
+});
+run('reject cancellation income being credited to expense account',()=>{
+ const c=Transactions.addCustomer({name:'رسوم إلغاء على حساب غلط',type:'company'}),t=createTreasury();
+ receipt(c,t,7000);
+ const before=DB.data.journals.length;
+ let rejected=false;
+ try{AdvancedAccounting.customerCancellationFee({customerId:c.id,amount:2000,date,currency:'EGP',revenueAccountId:'5700'})}catch(e){rejected=/حساب إيراد/.test(String(e.message))}
+ assert(rejected&&DB.data.journals.length===before,'cancellation fee must credit revenue only');
+ within(Accounting.customerAdvance('customer',c.id).EGP,7000,'customer deposit unchanged');
+ return {accountTypeBlocked:true};
+});
+run('bank receipt reference cannot be posted twice for same customer and treasury',()=>{
+ const c=Transactions.addCustomer({name:'تحويل بنكي مكرر',type:'company'}),t=createTreasury(),i=invoice(c,50000);
+ const base={date,partyType:'customer',partyId:c.id,treasuryId:t.id,currency:'EGP',paymentMethod:'bank',referenceNo:'BANK-TRX-123456',amount:30000};
+ const r=Transactions.addReceipt(base);const before=DB.data.journals.length;
+ let rejected=false;
+ try{Transactions.addReceipt({...base,referenceNo:' bank-trx-123456 '})}catch(e){rejected=/مسجل بالفعل/.test(String(e.message))}
+ assert(rejected,'duplicate bank reference must be blocked');
+ assert(DB.data.journals.length===before,'duplicate reference never creates journal');
+ compare(i,20000,'remaining after duplicate rejected');
+ assert(balance('receipt',r.id)===1,'one bank cash journal');
+ return {repeatedReferenceRejected:true};
+});
+run('supplier bank payment reference cannot be posted twice',()=>{
+ const s=Transactions.addSupplier({name:'مورد حوالات',currency:'EGP'}),t=createTreasury(),i=invoice(s,50000,'supplier','supplier');
+ const body={date,partyType:'supplier',partyId:s.id,treasuryId:t.id,amount:10000,currency:'EGP',paymentMethod:'bank',referenceNo:'REF-SUPPLIER-111'};
+ const first=Transactions.addPayment(body);const before=DB.data.journals.length;
+ let rejected=false;try{Transactions.addPayment({...body})}catch(e){rejected=/مسجل بالفعل/.test(String(e.message))}
+ assert(rejected&&DB.data.journals.length===before,'supplier duplicate must not double-pay');
+ compare(i,40000,'supplier single payment');
+ assert(balance('payment',first.id)===1,'one payable journal');
+ return {repeatedSupplierReferenceRejected:true};
+});
+run('unknown payment method is rejected before recording ledger',()=>{
+ const c=Transactions.addCustomer({name:'طريقة قبض غير صالحة',type:'individual'}),t=createTreasury(),before=DB.data.journals.length;
+ let rejected=false;try{Transactions.addReceipt({date,partyType:'customer',partyId:c.id,treasuryId:t.id,amount:1200,currency:'EGP',paymentMethod:'unknown-processor'})}catch(e){rejected=/طريقة الدفع غير معروفة/.test(String(e.message))}
+ assert(rejected&&DB.data.journals.length===before,'cannot interpret unknown payment method as cash');
+ return {unknownMethodRejected:true};
+});
+run('credit note after partial payment preserves allocation, advance and net',()=>{
+ const c=Transactions.addCustomer({name:'إشعار دائن بعد التحصيل',type:'company'}),t=createTreasury(),i=invoice(c,50000);
+ receipt(c,t,30000,i.id);
+ const note=Invoices.adjust(i.id,'credit',40000,'إلغاء جزء من الخدمة',date);
+ compare(i,0,'invoice net after credit');
+ within(Accounting.partyReceivable('customer',c.id).EGP,0,'customer AR after credit');
+ within(Accounting.customerAdvance('customer',c.id).EGP,20000,'credit excess becomes separate advance');
+ within(Invoices.allocations(i.id),10000,'only net amount is applied to invoice');
+ Invoices.reverseAdjustment(note.id,'تصحيح إشعار دائن');
+ compare(i,20000,'credit reversed');
+ within(Accounting.customerAdvance('customer',c.id).EGP,0,'credit reversal removes resulting advance');
+ return {creditNote:40000,creditReturnedToAdvance:20000};
+});
+
 const failed=results.filter(x=>x.status==='FAIL');
 console.log(JSON.stringify({total:results.length,passed:results.length-failed.length,failed:failed.length,results},null,2));
 if(failed.length)process.exit(1);
