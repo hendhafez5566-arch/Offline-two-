@@ -5,6 +5,7 @@ import type { BusinessAllocation, BusinessJournalLine, BusinessPaymentMeta, Busi
 const VoucherRules = {
     paymentMeta(o: BusinessVoucherFields) {
         const m = o.paymentMethod || 'cash', ref = BusinessValues.text(o.referenceNo).trim(), bank = BusinessValues.text(o.bankName).trim(), valueDate = o.valueDate || '';
+        if (!['cash', 'bank', 'card', 'wallet', 'cheque'].includes(m)) throw new Error('طريقة الدفع غير معروفة');
         if (m === 'bank' && !ref)
             throw new Error('رقم التحويل البنكي مطلوب');
         if (m === 'card' && !ref)
@@ -22,6 +23,15 @@ const VoucherRules = {
         return {
             paymentMethod: m, referenceNo: ref, bankName: bank, valueDate
         };
+    },
+    assertUniqueReference(existing: Array<{status?:string;paymentMethod?:string;referenceNo?:string;treasuryId?:string;bankName?:string;partyType?:string;partyId?:string;date?:string;no?:string}>, meta: BusinessPaymentMeta, input: BusinessVoucherFields, type: string, id: string, date: string) {
+        if (!meta.referenceNo || meta.paymentMethod === 'cash') return;
+        const normalized = (value:unknown) => BusinessValues.text(value).trim().toLowerCase();
+        const same = existing.find(v=>v.status==='posted'&&v.paymentMethod===meta.paymentMethod
+            &&normalized(v.referenceNo)===normalized(meta.referenceNo)
+            &&(meta.paymentMethod==='cheque'?normalized(v.bankName)===normalized(meta.bankName):v.treasuryId===(input.treasuryId||''))
+            &&v.partyType===type&&v.partyId===id&&v.date===date);
+        if (same) throw new Error(`رقم العملية ${meta.referenceNo} مسجل بالفعل في السند ${same.no||''}؛ راجع السند بدل تسجيل حركة مالية مكررة`);
     },
     validateReceipt(amount: number, type: string, id: string, input: BusinessVoucherFields) {
         const partyNeeded = ['customer', 'agent', 'supplierAdvance'].includes(type);

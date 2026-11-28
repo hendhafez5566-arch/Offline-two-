@@ -36,8 +36,8 @@ import { Forms } from './ui/forms';
 import { UmrahCore_now, UmrahCore_programLabel, UmrahCore_today } from './core/umrah/runtime';
 import { UmrahCore_ERP } from './core/umrah/integration';
 import { UmrahCore_Bridge, UmrahCore_DB } from './core/umrah/data';
-import { UmrahCore_ContractCenter } from './core/umrah/contracts';
-import { UmrahCore_Procurement } from './core/umrah/procurement';
+import { UmrahCore_ContractCenter } from './procurement/contracts';
+import { UmrahCore_Procurement } from './procurement/commitments';
 import { VendorOwner } from './commercial/vendor-owner';
 import { Actions } from './ui/actions';
 import { CommercialUX } from './ui/commercial-ux';
@@ -129,7 +129,7 @@ function composeLegacyVoucherDeps(): VoucherWorkflowDeps {
             }
         },
         invoices: {
-            allocate: (kind, partyId, currency, amount, date, invoiceId) => Invoices.allocate(kind, partyId, currency, amount, date, invoiceId), refresh: invoice => Invoices.refresh(invoice)
+            allocate: (kind, partyId, currency, amount, date, invoiceId, partyType) => Invoices.allocate(kind, partyId, currency, amount, date, invoiceId, partyType), refresh: invoice => Invoices.refresh(invoice)
         }, accounting: {
             postValued:input=>Accounting.postWithFx(input),post: input => Accounting.post(input), reverse: (type, id, reason) => Accounting.reverse(type, id, reason), documentStatus: (type, id, status) => Accounting.documentStatus(type, id, status), ensureTreasuryAccount: treasury => Accounting.ensureTreasuryAccount(treasury), validateTreasury: (id, amount) => Accounting.validateTreasury(id, amount), supplierAdvance: id => Accounting.supplierAdvance(id), customerAdvance: (type, id) => Accounting.customerAdvance(type, id)
         },
@@ -464,7 +464,7 @@ function composeLegacyManualJournalDeps(): ManualJournalWorkflowDeps {
         }, persistence: {
             log: (action, type, id, detail) => DB.log(action, type, id, detail), save: render => DB.save(render)
         }, accounting: {
-            post: input => Accounting.post(input), reverse: (type, id, reason) => Accounting.reverse(type, id, reason)
+            isProtectedAccount: id => ['1200','1210','2100','2200','1400','2400','2410','1150','2150'].includes(id)||!!Accounting.account(id)?.control||!!Accounting.account(id)?.treasuryId, post: input => Accounting.post(input), reverse: (type, id, reason) => Accounting.reverse(type, id, reason)
         }, dateAddMonthsClamped
     };
 }
@@ -483,7 +483,7 @@ function composeLegacyTransferDeps(): TransferWorkflowDeps {
         }, money: {
             ...composeBusinessMoney(), convert: (amount, from, to, date) => Currency.convert(amount, from, to, date)
         }, accounting: {
-            carryingRate:(t,date)=>Accounting.positionRate(Accounting.treasuryAccountId(t.id),'','',t.currency,date),post: input => Accounting.post(input), reverse: (type, id, reason) => Accounting.reverse(type, id, reason), documentStatus: (type, id, status) => Accounting.documentStatus(type, id, status), validateTreasury: (id, amount) => Accounting.validateTreasury(id, amount), ensureTreasuryAccount: treasury => Accounting.ensureTreasuryAccount(treasury)
+            carryingRate:(t,date)=>Accounting.positionRate(Accounting.treasuryAccountId(t.id),'','',t.currency,date),post: input => Accounting.post(input), reverse: (type, id, reason) => Accounting.reverse(type, id, reason), documentStatus: (type, id, status) => Accounting.documentStatus(type, id, status), validateTreasury: (id, amount, date) => Accounting.validateTreasury(id, amount, date), ensureTreasuryAccount: treasury => Accounting.ensureTreasuryAccount(treasury)
         }
     };
 }

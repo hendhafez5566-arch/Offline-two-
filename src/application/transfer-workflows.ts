@@ -11,9 +11,17 @@ const TransferWorkflows = {
             const amt = BusinessValues.number(o.amount), date = o.date || d.clock.today();
             if (amt <= 0)
                 throw new Error('المبلغ غير صحيح');
-            d.accounting.validateTreasury(from.id, amt);
+            const explicitReceived=o.received!=null&&BusinessValues.text(o.received).trim()!=='';
+            const suppliedReceived=explicitReceived?Number(o.received):0;
+            if(explicitReceived&&(!Number.isFinite(suppliedReceived)||suppliedReceived<=0))
+                throw new Error('قيمة التحويل المستلمة غير صحيحة');
+            if(from.currency===to.currency&&explicitReceived&&Math.abs(suppliedReceived-amt)>0.01)
+                throw new Error('لا يمكن اختلاف المبلغ المستلم عند التحويل بين خزنتين بنفس العملة');
+            d.accounting.validateTreasury(from.id, amt, date);
+            const received=from.currency===to.currency?amt:d.money.round(explicitReceived?suppliedReceived:d.money.convert(amt,from.currency,to.currency,date),to.currency);
+            if(!(received>0))throw new Error('المبلغ المستلم لا يمكن أن يكون صفرًا');
             const tr = {
-                id: d.clock.id(), no: d.clock.next('transfer', date), date, from: from.id, to: to.id, amount: amt, sourceCurrency: from.currency, received: from.currency === to.currency ? amt : (d.money.round(BusinessValues.number(o.received) || d.money.convert(amt, from.currency, to.currency, date),to.currency)), targetCurrency: to.currency, note: o.note || '', status: 'posted'
+                id: d.clock.id(), no: d.clock.next('transfer', date), date, from: from.id, to: to.id, amount: amt, sourceCurrency: from.currency, received, targetCurrency: to.currency, note: o.note || '', status: 'posted'
             }, lines: BusinessJournalLine[] = [{
                     accountId: d.accounting.ensureTreasuryAccount(to), debit: tr.received, currency: to.currency, treasuryId: to.id
                 }, {

@@ -40,7 +40,7 @@ step('BUILD MODEL (es-modules, no legacy)', () => {
   staticCheck('one startup composition root', (bootstrap.match(/\(async\(\)=>\{/g) || []).length === 1);
   staticCheck('startup order DB -> Commercial -> Auth', bootstrap.indexOf('await DB.init()') < bootstrap.indexOf('await Commercial.afterInit()') && bootstrap.indexOf('await Commercial.afterInit()') < bootstrap.lastIndexOf('await Auth.init()'));
   const order = compiledFiles();
-  for (const [a, b] of [['src/platform/platform-contracts.ts', 'src/platform/browser-platform.ts'], ['src/application/contracts.ts', 'src/application/document-actions.ts'], ['src/ui/ui.ts', 'src/ui/data-table.ts'], ['src/ui/forms.ts', 'src/ui/forms-definitions.ts'], ['src/mobile.ts', 'src/pwa.ts'], ['src/pwa.ts', 'src/bootstrap.ts']]) staticCheck(`ordering ${a} -> ${b}`, order.indexOf(a) >= 0 && order.indexOf(a) < order.indexOf(b));
+  for (const [a, b] of [['src/platform/platform-contracts.ts', 'src/platform/browser-platform.ts'], ['src/application/contracts.ts', 'src/application/document-actions.ts'], ['src/ui/data-table.ts', 'src/ui/ui.ts'], ['src/ui/forms.ts', 'src/ui/forms-definitions.ts'], ['src/mobile.ts', 'src/pwa.ts'], ['src/pwa.ts', 'src/bootstrap.ts']]) staticCheck(`ordering ${a} -> ${b}`, order.indexOf(a) >= 0 && order.indexOf(a) < order.indexOf(b));
   const all = order.map(read).join('\n');
   for (const name of ['UI', 'Actions', 'Forms', 'Pages', 'CommercialActions', 'Auth', 'DB', 'Transactions', 'Invoices', 'Accounting', 'ManualJournal', 'CRM', 'Party360', 'UnifiedParty', 'Print', 'Reports', 'Statements', 'OutputCenter', 'PWA']) staticCheck(`public facade exists: ${name}`, new RegExp(`\\b(?:const|let|var)\\s+${name}\\b`).test(all));
   const mobile = read('src/mobile.ts');
@@ -52,17 +52,17 @@ step('BUILD MODEL (es-modules, no legacy)', () => {
 // ---- 2. Immutable inventory and sha256 pins (tests / baselines / gates cannot be weakened silently) -----------------
 step('TEST INVENTORY + PINS', () => {
   const baseline = JSON.parse(read('docs/refactor/refactor-baseline.json'));
-  check(JSON.stringify(discover()) === JSON.stringify(baseline.tests.map((t) => t.file)), 'Node inventory drifted from the pinned 65 tests');
-  check(baseline.tests.length === 65, 'Exactly 65 pinned Node tests');
+  check(JSON.stringify(discover()) === JSON.stringify(baseline.tests.map((t) => t.file)), 'Node inventory drifted from the pinned 79 tests');
+  check(baseline.tests.length === 79, 'Exactly 79 pinned Node tests');
   check(JSON.stringify(discover(root, '-browser-smoke.py')) === JSON.stringify(baseline.browser.map((t) => t.file)), 'Browser inventory drifted');
-  check(baseline.browser.length === 6, 'Exactly six browser tests');
+  check(baseline.browser.length === 8, 'Exactly eight browser tests');
   const pins = JSON.parse(read('docs/refactor/part2-pins.json')).sha256;
   const bad = Object.entries(pins).filter(([f, h]) => !fs.existsSync(path.join(root, f)) || sha(f) !== h).map(([f]) => f);
   check(bad.length === 0, `pinned file changed: ${bad.slice(0, 4).join(', ')}${bad.length > 4 ? ' …' : ''} (intentional changes must update docs/refactor/part2-pins.json in the same review)`);
   const missing = [...baseline.tests, ...baseline.browser].filter((t) => !(t.file in pins));
   check(missing.length === 0, `test not pinned: ${missing[0]?.file}`);
   check(read('.gitignore') === 'node_modules/\n.env\n.env.*\n!.env.example\n*SECRETS*.txt\n*.log\n.DS_Store\n', 'Exact .gitignore');
-  return { status: 'PASS', detail: `65 node + 6 browser tests, ${Object.keys(pins).length} pinned files` };
+  return { status: 'PASS', detail: `79 node + 8 browser tests, ${Object.keys(pins).length} pinned files` };
 });
 
 // ---- 3. Package scripts, pinned toolchain, lockfile sync, CI ----------------------------------------------------------
@@ -142,7 +142,7 @@ step(`NODE TEST BASELINE${withBrowser ? ' + BROWSER' : ''}`, () => {
   const out = r.stdout + r.stderr, summary = JSON.parse(out.trim().split('\n').filter((l) => l.startsWith('{"nodeTotal"')).pop() || '{}');
   const detail = `${summary.nodePass} PASS / ${summary.knownBaselineFailures} KNOWN / ${summary.newRegressions} NEW` + (withBrowser ? '' : '; browser NOT EXECUTED');
   globalThis.__nodeSummary = summary;
-  if (summary.newRegressions > 0 || r.status === 1) { process.stderr.write(out.split('\n').filter((l) => l.startsWith('NEW REGRESSION')).join('\n') + '\n'); return { status: 'FAIL', detail }; }
+  if (summary.newRegressions > 0 || r.status === 1) { process.stderr.write('Node regression details (last 28000 chars):\n' + out.slice(-28000) + '\n'); return { status: 'FAIL', detail }; }
   if (summary.environmentBlockers > 0) return { status: 'ENVIRONMENT BLOCKED', detail: detail + `; ${summary.environmentBlockers} blocker(s) (server build toolchain)` };
   return { status: 'PASS', detail };
 });

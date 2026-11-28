@@ -1,6 +1,10 @@
 import type { ManualJournalRecord, RecurringJournalRecord } from '../application/business-contracts';
 import { __set_ManualJournalRules } from '../core/late-bindings';
 const ManualJournalRules = {
+    protectAutomaticAccounts(lines: Array<{accountId?:string;treasuryId?:string}>, isProtected:(id:string)=>boolean) {
+        for(const line of lines||[])if(line.accountId&&(line.treasuryId||isProtected(line.accountId)))
+            throw new Error('حساب العميل/المورد/المندوب أو الخزنة محجوز للمستندات النظامية؛ استخدم فاتورة أو سند قبض/صرف أو تسوية متخصصة بدل قيد يومية يدوي');
+    },
     created(record: ManualJournalRecord) {
         if (!record.memo)
             throw new Error('بيان القيد مطلوب');

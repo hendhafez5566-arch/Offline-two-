@@ -419,7 +419,7 @@ interface VoucherWorkflowDeps {
         commissions: BusinessCommission[];
     };
     invoices: {
-        allocate(kind: string, partyId: string, currency: string, amount: number, date: string, invoiceId?: string): {
+        allocate(kind: string, partyId: string, currency: string, amount: number, date: string, invoiceId?: string, partyType?: string): {
             allocations: BusinessAllocation[];
             leftBase: number;
         };
@@ -797,6 +797,7 @@ interface ManualJournalWorkflowDeps {
     };
     persistence: ActionPersistencePort;
     accounting: {
+        isProtectedAccount(id: string): boolean;
         post(input: BusinessJournalInput): {
             id: string;
         };
@@ -840,7 +841,7 @@ interface TransferWorkflowDeps {
     };
     accounting: BusinessAccountingPort & {
         carryingRate(treasury:BusinessTreasury,date:string):number;
-        validateTreasury(id: string, amount: number): unknown;
+        validateTreasury(id: string, amount: number, date?: string): unknown;
         ensureTreasuryAccount(treasury: BusinessTreasury): string;
     };
 }
