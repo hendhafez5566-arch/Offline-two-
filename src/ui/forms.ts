@@ -30,7 +30,7 @@ const Forms: any={
         // Grant the financial roles their existing work permissions by default,
         // while switching new sales users to cost-hidden explicitly.
         if(type==='user'&&!ctx.editId){
-          const role=form.querySelector<HTMLSelectElement>('[name="role"]'),costs=form.querySelector<HTMLSelectElement>('[name="viewCosts"]');
+          const role=form.querySelector('[name="role"]') as HTMLSelectElement|null,costs=form.querySelector('[name="viewCosts"]') as HTMLSelectElement|null;
           role?.addEventListener('change',()=>{
             if(costs) costs.value=['admin','manager','accountant','cashier','auditor'].includes(role.value)?'true':'false';
           });
