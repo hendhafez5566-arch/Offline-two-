@@ -320,6 +320,54 @@ run('postdated customer cheque cannot clear before maturity and clears exactly o
  return {postdatedGuard:true,bankCreditOnClear:30000};
 });
 
+
+run('supplier credit note after full payment funds 500 refund and 1500 cancellation fee',()=>{
+ const supplier=Transactions.addSupplier({name:'فندق يرد مبلغ الحجز',currency:'EGP'}),bank=createTreasury(),inv=invoice(supplier,2000,'supplier','supplier');
+ const paid=Transactions.addPayment({date,partyType:'supplier',partyId:supplier.id,treasuryId:bank.id,amount:2000,currency:'EGP',paymentMethod:'cash'});
+ compare(inv,0,'supplier paid 2000');
+ const noteId=Invoices.adjust(inv.id,'credit',2000,'إلغاء الحجز',date);
+ within(Accounting.supplierAdvance(supplier.id).EGP,2000,'credit note creates advance');
+ const refund=Transactions.addReceipt({date,partyType:'supplierAdvance',partyId:supplier.id,treasuryId:bank.id,amount:500,currency:'EGP',paymentMethod:'cash'});
+ within(Accounting.supplierAdvance(supplier.id).EGP,1500,'refund leaves supplier advance 1500');
+ assert(refund.advanceConsumptions?.some(a=>a.invoiceAdjustmentId===noteId&&Math.abs(a.amount-500)<0.01),'refund traces back to credit note, not duplicate cash voucher');
+ const cancel=AdvancedAccounting.supplierCancellation({supplierId:supplier.id,amount:1500,currency:'EGP',date,reason:'رسوم إلغاء غير قابلة للاسترداد'});
+ assert(cancel.advanceConsumptions?.some(a=>a.invoiceAdjustmentId===noteId),'cancellation consumes remaining credit note advance');
+ within(Accounting.supplierAdvance(supplier.id).EGP,0,'supplier advance closed exactly');
+ within(Accounting.supplierPayable(supplier.id).EGP,0,'no phantom supplier AP');
+ let rejected=false;try{Invoices.reverseAdjustment(noteId,'محاولة عكس بعد استخدام الرصيد')}catch(e){rejected=/استخدام|رد|الرصيد/.test(String(e.message))}
+ assert(rejected,'cannot reverse credit note while refund and settlement depend on it');
+ assert(balance('payment',paid.id)===1&&balance('receipt',refund.id)===1,'cash vouchers have one journal each');
+ return {creditNote:2000,refunded:500,cancellationExpense:1500,remainingAdvance:0};
+});
+run('transfer EGP 10000 between cash and bank is neither revenue nor expense',()=>{
+ const cash=createTreasury(),bank=Transactions.createTreasury({name:'بنك التحويل الاختباري',type:'bank',currency:'EGP',opening:0,date,silent:true});
+ const sourceBefore=Accounting.treasuryBalance(cash.id),targetBefore=Accounting.treasuryBalance(bank.id);
+ const pl=()=>Accounting.lines().filter(l=>['revenue','expense'].includes(Accounting.account(l.accountId)?.type)).reduce((sum,l)=>sum+(Number(l.baseCredit)||0)-(Number(l.baseDebit)||0),0);
+ const profitBefore=pl();
+ const transfer=Transactions.transfer({from:cash.id,to:bank.id,amount:10000,date,note:'إيداع من الخزنة في البنك'});
+ within(Accounting.treasuryBalance(cash.id),sourceBefore-10000,'source cash reduced once');
+ within(Accounting.treasuryBalance(bank.id),targetBefore+10000,'bank increased once');
+ within(pl(),profitBefore,'internal transfer does not create profit or loss');
+ assert(balance('transfer',transfer.id)===1,'one transfer journal');
+ Transactions.reverseTransfer(transfer.id,'تراجع التحويل في نفس يومه');
+ within(Accounting.treasuryBalance(cash.id),sourceBefore,'source cash restored');
+ within(Accounting.treasuryBalance(bank.id),targetBefore,'bank restored');
+ within(pl(),profitBefore,'transfer reversal not profit or expense');
+ assert(DB.data.transfers.some(t=>t.id===transfer.id&&t.status==='void'),'transfer archived as void');
+ return {transfer:10000,profitEffect:0,afterVoidBalancesRestored:true};
+});
+run('reject backdated treasury transfers and mismatched same-currency receipts',()=>{
+ const cash=createTreasury(),bank=Transactions.createTreasury({name:'بنك اختبارات التاريخ',type:'bank',currency:'EGP',opening:0,date,silent:true});
+ const before=DB.data.journals.length,records=DB.data.transfers.length;
+ let old=false,mismatch=false,invalid=false;
+ try{Transactions.transfer({from:cash.id,to:bank.id,amount:10000,date:yesterday})}catch(e){old=/الرصيد غير كاف/.test(String(e.message))}
+ try{Transactions.transfer({from:cash.id,to:bank.id,amount:10000,received:9000,date})}catch(e){mismatch=/بنفس العملة/.test(String(e.message))}
+ try{Transactions.transfer({from:cash.id,to:bank.id,amount:10000,received:'abc',date})}catch(e){invalid=/غير صحيحة/.test(String(e.message))}
+ assert(old&&mismatch&&invalid,'all invalid treasury transfer forms must be blocked');
+ assert(DB.data.journals.length===before&&DB.data.transfers.length===records,'no journal or movement after invalid transfer');
+ return {backdateRejected:old,mismatchRejected:mismatch,invalidAmountRejected:invalid};
+});
+
 const failed=results.filter(x=>x.status==='FAIL');
 console.log(JSON.stringify({total:results.length,passed:results.length-failed.length,failed:failed.length,results},null,2));
 if(failed.length)process.exit(1);
