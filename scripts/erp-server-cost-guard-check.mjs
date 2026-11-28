@@ -12,7 +12,9 @@ assert.ok(mayViewCosts(manager)&&hasPermission(manager,'purchaseorders','approve
 assert.ok(!mayViewCosts(managerRestricted)&&!hasPermission(managerRestricted,'purchaseorders','approve'),'manager without costs cannot authorize PO');
 assert.ok(!hasPermission(managerRestricted,'expenses','add'),'manager without costs cannot create expenses');
 assert.ok(hasPermission(managerRestricted,'customers','view'),'customer workflow must remain available');
-assert.ok(!hasPermission(cashierRestricted,'payments','add'),'cashier without cost visibility cannot make payment');
+assert.ok(!hasPermission(cashierRestricted,'payments','add'),'cashier explicitly restricted from costs cannot make payment');
+assert.ok(hasPermission({id:'cashier-default',role:'cashier'},'payments','add'),'existing cashier without explicit cost setting retains treasury workflow');
+assert.ok(hasPermission({id:'auditor-default',role:'auditor'},'expenses','view'),'auditor can review financial expenses without losing audit access');
 assert.ok(hasPermission(cashierGranted,'payments','add'),'cashier with approved visibility retains payment flow');
 assert.ok(!hasPermission(salesForced,'suppliers','edit')&&!hasPermission(salesForced,'payments','add'),'custom page grants cannot bypass restricted costs');
 assert.ok(hasPermission(salesForced,'customers','view'),'sales/customer access stays available');
