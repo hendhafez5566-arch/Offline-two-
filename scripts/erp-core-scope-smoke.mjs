@@ -7,6 +7,7 @@ const nav = read('src/ui/navigation.ts');
 const workspace = read('src/ui/ui-workspace-nav.ts');
 const exportCode = read('src/commercial/data-exchange.ts');
 const permissions = read('src/security/access-control.ts');
+const forms = read('src/ui/forms.ts');
 
 // Existing accounting records/routes and ledgers must not be deleted by scope cleanup.
 assert.match(seed, /id:'sales',name:'العملاء والمندوبون'/);
@@ -27,4 +28,6 @@ assert.match(seed, /'market-readiness','quick-guide'/);
 assert.match(exportCode, /\['customers','suppliers','agents'\]\.includes\(type\)/);
 assert.match(exportCode, /protectedValue/);
 assert.match(permissions, /u\.viewCosts===true/);
+assert.ok(forms.includes("Store.atomicAsync('commercialDocumentCommit'")&&forms.includes("{strict:true}"),'Quotation and purchase order saves must be atomic and strict');
+assert.ok(!forms.includes("UI.closeModal(true);completion.persist();toast('تم الحفظ')"),'Do not claim save before persistence finishes');
 console.log('ERP core scope static guard: PASS');
