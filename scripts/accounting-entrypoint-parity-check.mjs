@@ -240,6 +240,25 @@ run('credit note after partial payment preserves allocation, advance and net',()
  return {creditNote:40000,creditReturnedToAdvance:20000};
 });
 
+
+run('zero credit-note amount must never silently reduce invoice by full remaining',()=>{
+ const c=Transactions.addCustomer({name:'إشعار صفر',type:'company'}),i=invoice(c,50000),before=DB.data.journals.length;
+ let rejected=false;try{Invoices.adjust(i.id,'credit',0,'اختبار تصفير الإشعار',date)}catch(e){rejected=/قيمة الإشعار/.test(String(e.message))}
+ assert(rejected&&DB.data.journals.length===before,'zero cannot mean auto-credit the full invoice');
+ compare(DB.data.invoices.find(x=>x.id===i.id),50000,'unchanged invoice after zero credit note');
+ return {zeroGuard:true};
+});
+run('invalid credit note kind and backdated note do not post GL',()=>{
+ const c=Transactions.addCustomer({name:'نوع إشعار خاطئ',type:'company'}),i=invoice(c,50000),before=DB.data.journals.length;
+ let wrong=false,old=false,reason=false;
+ try{Invoices.adjust(i.id,'cancel',1000,'نوع غير صحيح',date)}catch(e){wrong=/نوع الإشعار/.test(String(e.message))}
+ try{Invoices.adjust(i.id,'credit',1000,'تاريخ خطأ',yesterday)}catch(e){old=/قبل تاريخ الفاتورة/.test(String(e.message))}
+ try{Invoices.adjust(i.id,'credit',1000,'',date)}catch(e){reason=/سبب الإشعار/.test(String(e.message))}
+ assert(wrong&&old&&reason&&DB.data.journals.length===before,'invalid notes must be rejected before ledger mutation');
+ compare(DB.data.invoices.find(x=>x.id===i.id),50000,'unchanged invoice after rejected notes');
+ return {kindBlocked:true,backdateBlocked:true,reasonRequired:true};
+});
+
 const failed=results.filter(x=>x.status==='FAIL');
 console.log(JSON.stringify({total:results.length,passed:results.length-failed.length,failed:failed.length,results},null,2));
 if(failed.length)process.exit(1);
