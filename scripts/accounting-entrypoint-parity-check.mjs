@@ -288,6 +288,8 @@ run('legitimate manual expense reclassification remains available',()=>{
  const j=globalThis.ManualJournal.postDraft(m.id);
  assert(j.id&&DB.data.journals.length===before+1&&m.status==='posted','legitimate manual journal must post once');
  assert(balance('manual',m.id)===1,'manual reclass journal balanced');
+ let noReason=false;try{globalThis.ManualJournal.reverse(m.id,'')}catch(e){noReason=/سبب عكس/.test(String(e.message))}
+ assert(noReason&&m.status==='posted','manual journal reversal requires documented reason');
  globalThis.ManualJournal.reverse(m.id,'إلغاء قيد اختبار');
  assert(m.status==='void','reclassification reversible, not deleted');
  return {legitimateAdjustment:true};
