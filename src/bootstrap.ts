@@ -464,7 +464,7 @@ function composeLegacyManualJournalDeps(): ManualJournalWorkflowDeps {
         }, persistence: {
             log: (action, type, id, detail) => DB.log(action, type, id, detail), save: render => DB.save(render)
         }, accounting: {
-            post: input => Accounting.post(input), reverse: (type, id, reason) => Accounting.reverse(type, id, reason)
+            isProtectedAccount: id => ['1200','1210','2100','2200','1400','2400','2410','1150','2150'].includes(id)||!!Accounting.account(id)?.control||!!Accounting.account(id)?.treasuryId, post: input => Accounting.post(input), reverse: (type, id, reason) => Accounting.reverse(type, id, reason)
         }, dateAddMonthsClamped
     };
 }
