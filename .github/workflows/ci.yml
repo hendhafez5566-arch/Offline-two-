@@ -90,6 +90,8 @@ jobs:
       - run: npm --prefix server ci
       - name: Compile client and server, then sync Android bundle
         run: npm run build && npx cap copy android
+      - name: Customer 50k invoice / 30k receipt, three entrypoints, reversals and supplier parity
+        run: node scripts/accounting-entrypoint-parity-check.mjs
       - name: Run the five financial, traveler, and packaging regressions with full evidence
         shell: bash
         run: |
