@@ -32,6 +32,8 @@ jobs:
         run: npm run typecheck
       - name: Build client (esbuild) and server
         run: npm run build
+      - name: Sync Android offline assets for byte-identical parity checks
+        run: npx cap copy android
       - name: API role and cost-visibility authorization
         run: node scripts/erp-server-cost-guard-check.mjs
       - name: Module graph (order, orphans, cycles, duplicate evaluations)
@@ -68,6 +70,8 @@ jobs:
       - run: pip install -r qa-requirements.txt && python -m playwright install --with-deps chromium
       - name: Build app for isolated ERP browser review
         run: npm run build
+      - name: Sync Android offline assets for browser release checks
+        run: npx cap copy android
       - name: Six-workspace UX, quotation/PO forms, role and mobile acceptance
         run: python scripts/erp-ux-browser-acceptance.py
       - name: Golden print output (invoices, vouchers, statements must stay byte-identical)
