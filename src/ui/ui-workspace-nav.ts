@@ -14,7 +14,7 @@ import { AccessControl } from '../security/access-control';
 const UI_WorkspaceNav = {
     workspaces(){
         const configured=Store.get('settings').workspaces||[],known=new Set(Seed.settings.workspaces.flatMap(w=>w.pages));
-        const rows=Seed.settings.workspaces.map(def=>{const saved=configured.find(w=>w.id===def.id);return {...def,active:saved?.active!==false,pages:[...def.pages,...(saved?.pages||[]).filter(p=>!known.has(p)&&p!=='vendorowner')].filter(p=>!HiddenCorePages.has(p))}}).filter(w=>w.active);
+        const rows=Seed.settings.workspaces.map(def=>{const saved=configured.find(w=>w.id===def.id);return {...def,active:saved?.active!==false,pages:[...def.pages,...(saved?.pages||[]).filter(p=>!known.has(p)&&p!=='vendorowner')].filter(p=>!HiddenCorePages.has(p))}}).filter(w=>w.active&&w.id!=='control');
         if(!AccessControl.currentUser())return rows;
         return rows.filter(w=>w.pages.some(p=>AccessControl.can(p)));
     },
