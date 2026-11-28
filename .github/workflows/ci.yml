@@ -32,6 +32,8 @@ jobs:
         run: npm run typecheck
       - name: Build client (esbuild) and server
         run: npm run build
+      - name: API role and cost-visibility authorization
+        run: node scripts/erp-server-cost-guard-check.mjs
       - name: Module graph (order, orphans, cycles, duplicate evaluations)
         run: npm run module:check
       - name: Architecture ratchet
