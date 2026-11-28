@@ -121,9 +121,9 @@ await scene('6) حجز عمرة ثم إلغاء ورد المبلغ',()=>{
  const {p,t}=prog(),c=cust('معتمر'),b=book(p,c),inv0=invOf(b);deposit(b,t,30000);
  eq(tbal(t),530000,'cash 500000+30000');eq(Invoices.remaining(inv0),60000,'remaining 90000-30000');
  UOps.requestCancel(b.id,'إلغاء العميل');check(UOps.booking(b.id).status==='cancelRequested','awaiting refund/credit');
- Invoices.adjust(inv0.id,'credit',90000,'إلغاء الخدمة بالكامل',D1);
+ Invoices.adjust(inv0.id,'credit',90000,'إلغاء الخدمة بالكامل',date);
  let before=snapJson();blocked(()=>UOps.completeCancel(b.id),'completeCancel before refund rejected');check(UOps.booking(b.id).status==='cancelRequested','still cancelRequested');
- Transactions.addPayment({date:D1,partyType:'customerAdvance',partyId:c.id,treasuryId:t.id,amount:30000,currency:'EGP',note:'رد المقدم'});
+ Transactions.addPayment({date,partyType:'customerAdvance',partyId:c.id,treasuryId:t.id,amount:30000,currency:'EGP',note:'رد المقدم'});
  UOps.completeCancel(b.id);check(UOps.booking(b.id).status==='cancelled','cancelled');
  eq(tbal(t),500000,'cash back to 500000');eq(Accounting.customerAdvance('customer',c.id).EGP||0,0,'advance zero');eq(Accounting.partyReceivable('customer',c.id).EGP||0,0,'receivable zero');eq(Invoices.remaining(inv0),0,'invoice zero');eq(UOps.reservedPersons(p.id),0,'seats released');eq(plNet(),0,'no net revenue');noRawImbalance('c6');return {}});
 
