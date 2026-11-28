@@ -5,7 +5,7 @@ import { Accounting } from '../accounting/engine';
 import { Invoices } from '../accounting/invoices';
 import { Auth } from '../security/auth';
 import { Seed } from '../core/seed';
-import { Nav, SuiteWorkspaceNav } from './navigation';
+import { Nav, SuiteWorkspaceNav, HiddenCorePages } from './navigation';
 import { WorkCenter } from '../core/late-bindings';
 import { UI } from '../core/late-bindings';
 import { UiBaseMethods } from '../core/late-bindings';
@@ -14,13 +14,13 @@ import { AccessControl } from '../security/access-control';
 const UI_WorkspaceNav = {
     workspaces(){
         const configured=Store.get('settings').workspaces||[],known=new Set(Seed.settings.workspaces.flatMap(w=>w.pages));
-        const rows=Seed.settings.workspaces.map(def=>{const saved=configured.find(w=>w.id===def.id);return {...def,active:saved?.active!==false,pages:[...def.pages,...(saved?.pages||[]).filter(p=>!known.has(p)&&p!=='vendorowner')]}}).filter(w=>w.active);
+        const rows=Seed.settings.workspaces.map(def=>{const saved=configured.find(w=>w.id===def.id);return {...def,active:saved?.active!==false,pages:[...def.pages,...(saved?.pages||[]).filter(p=>!known.has(p)&&p!=='vendorowner')].filter(p=>!HiddenCorePages.has(p))}}).filter(w=>w.active);
         if(!AccessControl.currentUser())return rows;
         return rows.filter(w=>w.pages.some(p=>AccessControl.can(p)));
     },
     activeWorkspace(){return this.workspaces().find(w=>w.id===this.workspaceId)||null},
     workspaceForPage(page){return this.workspaces().find(w=>(w.pages||[]).includes(page))||null},
-    workspaceModules(ws=this.activeWorkspace()){if(!ws)return[];if(SuiteWorkspaceNav[ws.id])return SuiteWorkspaceNav[ws.id].filter(m=>AccessControl.can(m[0]));const meta=Nav.flatMap(g=>g[1]);return (ws.pages||[]).map(p=>meta.find(m=>m[0]===p)).filter(Boolean).filter(m=>m[0]!=='vendorowner').filter(m=>AccessControl.can(m[0]))},
+    workspaceModules(ws=this.activeWorkspace()){if(!ws)return[];if(SuiteWorkspaceNav[ws.id])return SuiteWorkspaceNav[ws.id].filter(m=>ws.pages.includes(m[0])&&!HiddenCorePages.has(m[0])&&AccessControl.can(m[0]));const meta=Nav.flatMap(g=>g[1]);return (ws.pages||[]).map(p=>meta.find(m=>m[0]===p)).filter(Boolean).filter(m=>m[0]!=='vendorowner'&&!HiddenCorePages.has(m[0])).filter(m=>AccessControl.can(m[0]))},
     captureNavLocation(){return{type:'page',page:this.current||'dashboard',workspaceId:this.workspaceId||'',focusId:this.focusId||''}},
     navKey(loc){return loc?`page:${loc.workspaceId||''}:${loc.page||''}:${loc.focusId||''}`:''},
     restoreNavHistory(history:unknown){this.navHistory=Array.isArray(history)?history.slice(-30):[]},
@@ -37,7 +37,7 @@ const UI_WorkspaceNav = {
         const ws=this.activeWorkspace();return `<header class="page-hero"><div class="page-head"><div class="breadcrumb">${esc(ws?.name||'مساحة عملي')}</div><h2>${esc(title)}</h2>${description?`<p class="page-description">${esc(description)}</p>`:''}</div><div class="page-actions">${actions}</div></header>`;
     },
     shortcutKey(){return `elhafez-shortcuts:${AccessControl.currentUser()?.id||'guest'}`},
-    shortcutAllowed(p){return !!p&&p!=='dashboard'&&AccessControl.can(p)&&(!!this.workspaceForPage(p)||Nav.flatMap(x=>x[1]).some(x=>x[0]===p)||Object.values(SuiteWorkspaceNav).flat().some(x=>x[0]===p))},
+    shortcutAllowed(p){return !!p&&p!=='dashboard'&&!HiddenCorePages.has(p)&&AccessControl.can(p)&&!!this.workspaceForPage(p)},
     shortcuts(){let a=[];try{a=JSON.parse(localStorage.getItem(this.shortcutKey())||'[]')}catch(_){a=[]}const seen=new Set();return(Array.isArray(a)?a:[]).filter(p=>typeof p==='string'&&this.shortcutAllowed(p)&&!seen.has(p)&&(seen.add(p),true)).slice(0,12)},
     saveShortcuts(a){localStorage.setItem(this.shortcutKey(),JSON.stringify(a.slice(0,12)))},
     isShortcut(p=this.current){return this.shortcuts().includes(p)},
