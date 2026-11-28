@@ -183,7 +183,7 @@ run('reject advanced customer settlement dated before invoice or before originat
  assert(DB.data.journals.length===before,'no illegal advance journal');
  const refundBefore=DB.data.payments.length;
  let future=false;
- try{Transactions.addPayment({date:yesterday,partyType:'customerAdvance',partyId:c.id,treasuryId:t.id,amount:2000,currency:'EGP',paymentMethod:'cash'})}catch(e){future=/سندات سابقة/.test(String(e.message))}
+ try{Transactions.addPayment({date:yesterday,partyType:'customerAdvance',partyId:c.id,treasuryId:t.id,amount:2000,currency:'EGP',paymentMethod:'cash'})}catch(e){future=/سندات سابقة|قيود سابقة/.test(String(e.message))}
  assert(future&&DB.data.payments.length===refundBefore,'refund cannot consume payment from the future');
  within(Accounting.customerAdvance('customer',c.id).EGP,10000,'advance maintained after failed backdating');
  return {backdatingBlocked:true};
