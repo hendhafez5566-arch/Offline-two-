@@ -18,9 +18,13 @@ async def main():
             result=await page.evaluate('''()=>{
                 const check=(v,m)=>{if(!v)throw Error(m)}, routes=[];
                 for(const ws of UI.workspaces()){
-                    UI.openWorkspace(ws.id);check(document.querySelectorAll('#nav .main-section-nav>.nav-btn').length===8,'sidebar sections');
+                    UI.openWorkspace(ws.id);check(document.querySelectorAll('#nav .main-section-nav>.nav-btn').length===UI.workspaces().length+1,'sidebar sections');
                     for(const route of ws.pages){if(!Auth.can(route))continue;UI.openPage(route);check(UI.current===route,'route denied: '+route);check(!!document.querySelector('#pages .page'),'missing '+route);routes.push(route)}
                 }
+                check(UI.workspaces().length===6,'simplified workspace count');
+                check(UI.workspaceForPage('customers').id==='sales'&&UI.workspaceForPage('agents').id==='sales','customers and agents retained');
+                check(!UI.workspaces().some(w=>w.id==='control'),'duplicated dashboard hidden');
+                check(!UI.workspaces().some(w=>w.pages.includes('crm')||w.pages.includes('assets')||w.pages.includes('loans')||w.pages.includes('budgets')||w.pages.includes('cheques')||w.pages.includes('umrah-hajj-services')),'retired areas hidden');
                 check(UI.workspaceForPage('umrah-contracts').id==='procurement','contracts owner');
                 check(UI.workspaceForPage('umrah-procurement').id==='procurement','inventory owner');
                 UI.openPage('customers');const host=document.getElementById('pages');
