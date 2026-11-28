@@ -52,8 +52,8 @@ step('BUILD MODEL (es-modules, no legacy)', () => {
 // ---- 2. Immutable inventory and sha256 pins (tests / baselines / gates cannot be weakened silently) -----------------
 step('TEST INVENTORY + PINS', () => {
   const baseline = JSON.parse(read('docs/refactor/refactor-baseline.json'));
-  check(JSON.stringify(discover()) === JSON.stringify(baseline.tests.map((t) => t.file)), 'Node inventory drifted from the pinned 65 tests');
-  check(baseline.tests.length === 65, 'Exactly 65 pinned Node tests');
+  check(JSON.stringify(discover()) === JSON.stringify(baseline.tests.map((t) => t.file)), 'Node inventory drifted from the pinned 79 tests');
+  check(baseline.tests.length === 79, 'Exactly 79 pinned Node tests');
   check(JSON.stringify(discover(root, '-browser-smoke.py')) === JSON.stringify(baseline.browser.map((t) => t.file)), 'Browser inventory drifted');
   check(baseline.browser.length === 6, 'Exactly six browser tests');
   const pins = JSON.parse(read('docs/refactor/part2-pins.json')).sha256;
@@ -62,7 +62,7 @@ step('TEST INVENTORY + PINS', () => {
   const missing = [...baseline.tests, ...baseline.browser].filter((t) => !(t.file in pins));
   check(missing.length === 0, `test not pinned: ${missing[0]?.file}`);
   check(read('.gitignore') === 'node_modules/\n.env\n.env.*\n!.env.example\n*SECRETS*.txt\n*.log\n.DS_Store\n', 'Exact .gitignore');
-  return { status: 'PASS', detail: `65 node + 6 browser tests, ${Object.keys(pins).length} pinned files` };
+  return { status: 'PASS', detail: `79 node + 6 browser tests, ${Object.keys(pins).length} pinned files` };
 });
 
 // ---- 3. Package scripts, pinned toolchain, lockfile sync, CI ----------------------------------------------------------
