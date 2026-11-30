@@ -6,7 +6,7 @@ assert.ok(['127.0.0.1','localhost'].includes(base.hostname), 'Use a disposable l
 const tenant = 'activity-'+randomUUID(), other = 'activity-'+randomUUID();
 const password = 'fixture-only-password';
 const passwordHash = createHash('sha256').update('|'+password).digest('hex');
-const owner={id:'owner',username:'owner',role:'admin',active:true,passwordHash,name:'QA Manager',email:'qa@example.test'};
+const owner={id:'owner',username:'owner',role:'admin',active:true,onboardingSeen:true,passwordHash,name:'QA Manager',email:'qa@example.test'};
 const staff={id:'sales',username:'sales',role:'sales',branchId:'a',active:true,passwordHash,name:'QA Sales',
     permissions:{customers:{view:true,add:true,edit:true}},viewCosts:false};
 const fixtures={meta:{setupComplete:true,schema:'qa'},settings:{baseCurrency:'EGP'},users:[owner,staff],
@@ -26,12 +26,19 @@ const current=expect(await req('state/main',{cookie:employee}),200).body;
 const modified=structuredClone(current.data);
 modified.customers[0].name='QA Buyer Updated';
 expect(await req('state/main',{cookie:employee,method:'PUT',data:{baseRevision:current.revision,data:modified}}),200);
+const company=expect(await req('state/main',{cookie:manager}),200).body;
+const authorized=structuredClone(company.data);
+authorized.users.find(user=>user.id==='sales').permissions.customers.add=false;
+expect(await req('state/main',{cookie:manager,method:'PUT',data:{baseRevision:company.revision,data:authorized}}),200);
 const after=expect(await req('activity/events',{cookie:manager}),200).body.items;
 const customer=after.find(event=>event.changes[0].collection==='customers').changes[0];
 assert.equal(customer.actorName,'QA Sales');
 assert.equal(customer.previous.name,'QA Buyer');
 assert.equal(customer.updated.name,'QA Buyer Updated');
 assert.equal(customer.branchId,'a');
+const permission=after.find(event=>event.changes[0].collection==='users').changes[0];
+assert.match(permission.previous.permissions,/customers.add/);
+assert.doesNotMatch(permission.updated.permissions,/customers.add/);
 assert.doesNotMatch(JSON.stringify(after),/17239|passwordHash/);
 assert.deepEqual(expect(await req('activity/events',{cookie:foreign,scope:other}),200).body.items,[]);
 const device=expect(await req('activity/devices',{cookie:manager,method:'POST',data:{name:'QA Offline'}}),201).body;
@@ -56,7 +63,7 @@ expect(await req('activity/device-events',{method:'POST',data:input,token:device
 const connected=await fetch(new URL('/api/connected',base));
 assert.match(await connected.text(),/content="connected"/);
 console.log('PASS committed customer change, staff permissions, tenant isolation, protected audit, Offline idempotency and device revocation');
-if(process.env.CHRONIUM_PATH){
+if(process.argv.includes("--browser")){
     const {spawnSync}=await import('node:child_process');
     const browser=spawnSync('python',['scripts/manager-activity-browser-check.py'],{
         stdio:'inherit',env:{...process.env,ERP_TEST_URL:base.origin,ERP_TEST_TENANT:tenant,ERP_TEST_COOKIE:manager}

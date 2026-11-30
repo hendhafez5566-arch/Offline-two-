@@ -652,6 +652,14 @@
   var natureLabel = /* @__PURE__ */ __name((n) => ({ debit: "مدين", credit: "دائن" })[n] || n, "natureLabel");
   var expenseModeLabel = /* @__PURE__ */ __name((m) => ({ paid: "مدفوع الآن", accrued: "مستحق", prepaid: "مصروف مقدم" })[m] || m, "expenseModeLabel");
   var APP = { name: "Elhafez", product: "نظام السياحة والحج والعمرة", descriptionAr: "نظام إدارة شركات السياحة والحج والعمرة", manufacturer: "Elhafez Technology", tagline: "حلول البرمجيات والذكاء الاصطناعي", version: "32.5.73", offlineEdition: true, schema: "erp-professional-suite-v32.2-commercial-offline", storage: "erp_professional_suite_v32_2_commercial_offline", session: "erp_suite_v32_2_commercial_offline_user", filesDb: "erp_professional_suite_v32_2_commercial_offline_files", dataDb: "erp_professional_suite_v32_2_commercial_offline_data", tenantStorage: "erp_suite_v32_2_commercial_offline_tenant", legacyStorage: "", legacyFilesDb: "" };
+  if (document.querySelector?.('meta[name="erp-accounting-mode"][content="connected"]')) {
+    APP.offlineEdition = false;
+    APP.storage += "_connected";
+    APP.session += "_connected";
+    APP.dataDb += "_connected";
+    APP.filesDb += "_connected";
+    APP.tenantStorage += "_connected";
+  }
   var Device = { isMobileHardware() {
     const coarse = matchMedia?.("(any-pointer: coarse)")?.matches || false, touch = N(navigator.maxTouchPoints) > 0, smallPhysical = Math.min(N(screen.width) || 9999, N(screen.height) || 9999) <= 900, ua = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
     return ua || touch && coarse && smallPhysical;
@@ -4738,6 +4746,7 @@
     remoteRequired() {
       if (APP.offlineEdition === true) return false;
       if (document.documentElement?.dataset?.training === "1") return false;
+      if (document.querySelector?.('meta[name="erp-accounting-mode"][content="connected"]')) return true;
       let native = window.Capacitor?.isNativePlatform?.() === true;
       try {
         native = native || window.NativeShell?.isNative?.() === true;
@@ -5402,6 +5411,99 @@
       for (const f of oldFiles) if (!wanted.has(f.id)) await AttachmentStore.localRemove(f.id);
     }
   };
+  var activityCollections = { invoice: "invoices", receipt: "receipts", payment: "payments", booking: "bookings", umrahBooking: "umrahBookings", customer: "customers", user: "users" };
+  var OfflineActivity = {
+    key: "elhafez_activity_device_v1",
+    busy: false,
+    registration() {
+      try {
+        return JSON.parse(localStorage.getItem(this.key) || "null");
+      } catch {
+        return null;
+      }
+    },
+    configure(server, token) {
+      const url = new URL(server);
+      if (url.protocol !== "https:" || url.username || url.password || !/^[-\w]{43}$/.test(token)) throw new Error("رابط HTTPS ورمز الجهاز مطلوبان");
+      if (this.registration()) throw new Error("هذا الجهاز مرتبط بالفعل");
+      localStorage.setItem(this.key, JSON.stringify({ server: url.origin, token, since: (/* @__PURE__ */ new Date()).toISOString() }));
+    },
+    capture(data) {
+      const config = APP.offlineEdition && this.registration();
+      if (!config) return;
+      const previous = (data.activityQueue || []).filter((row) => row.registration === config.since);
+      const ack = this.acknowledged(config);
+      const byId4 = new Map(previous.map((row) => [row.id, row]));
+      const supported = ["invoice", "receipt", "payment", "booking", "umrahBooking", "customer", "user"];
+      const actions = ["create", "post", "update", "update-nonfinancial", "cancel", "void", "reverse", "confirm", "delete", "approve"];
+      for (const row of data.auditLog || []) {
+        if (String(row.date) < config.since || !supported.includes(row.entity) || !actions.includes(row.action) || byId4.has(row.id)) continue;
+        const collection = activityCollections[row.entity];
+        const document2 = data[collection]?.find((record) => record.id === row.entityId);
+        const party = (document2?.partyType === "supplier" ? data.suppliers : data.customers)?.find((record) => record.id === (document2?.partyId || document2?.customerId));
+        const number = Number(document2?.amount ?? document2?.total);
+        byId4.set(row.id, {
+          id: row.id,
+          date: row.date,
+          entity: row.entity,
+          action: row.action,
+          entityId: row.entityId,
+          userName: row.userName,
+          documentNo: S(document2?.no),
+          party: party?.name,
+          branchId: row.branchId,
+          amount: Number.isFinite(number) ? number : void 0,
+          currency: S(document2?.currency),
+          registration: config.since
+        });
+      }
+      data.activityQueue = [...byId4.values()].filter((row) => !ack.has(row.id));
+    },
+    acknowledged(config) {
+      try {
+        return new Set(JSON.parse(localStorage.getItem(this.key + ":ack:" + config.since) || "[]"));
+      } catch {
+        return /* @__PURE__ */ new Set();
+      }
+    },
+    async pending() {
+      const config = this.registration();
+      if (!config) return 0;
+      const ack = this.acknowledged(config), stored = await DataStore.localGet();
+      return (stored?.activityQueue || []).filter((row) => row.registration === config.since && !ack.has(row.id)).length;
+    },
+    async sync() {
+      if (!APP.offlineEdition || this.busy || navigator.onLine === false) return;
+      const config = this.registration();
+      if (!config) return;
+      this.busy = true;
+      try {
+        const stored = await DataStore.localGet(), ack = this.acknowledged(config);
+        const pending = (stored?.activityQueue || []).filter((row) => row.registration === config.since && !ack.has(row.id)).slice(0, 30);
+        if (!pending.length) return;
+        const response = await fetch(config.server + "/api/activity/device-events", {
+          method: "POST",
+          credentials: "omit",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + config.token },
+          body: JSON.stringify({ events: pending }),
+          signal: AbortSignal.timeout(1e4)
+        });
+        if (!response.ok) return;
+        const body = await response.json(), sent = new Set(pending.map((row) => row.id));
+        for (const id of body.received || []) if (sent.has(id)) ack.add(id);
+        localStorage.setItem(this.key + ":ack:" + config.since, JSON.stringify([...ack]));
+      } catch {
+      } finally {
+        this.busy = false;
+      }
+    }
+  };
+  if (typeof window.addEventListener === "function") window.addEventListener("online", () => {
+    void OfflineActivity.sync();
+  });
+  if (APP.offlineEdition && typeof indexedDB !== "undefined" && typeof window.setInterval === "function") window.setInterval(() => {
+    void OfflineActivity.sync();
+  }, 3e4);
   var DB2 = {
     pendingFileRemovals: /* @__PURE__ */ new Set(),
     restoring: false,
@@ -5594,6 +5696,7 @@
       if (this.restoring) throw new Error("الاستعادة جارية؛ انتظر اكتمالها");
       const revision = ++this.saveRevision;
       this.data.meta.storageRevision = revision;
+      OfflineActivity.capture(this.data);
       const snapshot = deep(this.data);
       this.pendingSaves++;
       const remoteExpected = ServerStore.available === true || !!ServerStore.remoteRequired?.();
@@ -5610,7 +5713,10 @@
         }
       }
       const run = /* @__PURE__ */ __name(() => DataStore.put(snapshot, this.durableRevision).then(async (r) => {
-        if (r.local) this.durableRevision = revision;
+        if (r.local) {
+          this.durableRevision = revision;
+          void OfflineActivity.sync();
+        }
         if (remoteExpected ? r.remote : r.local) {
           for (const id of this.pendingFileRemovals) {
             if (!snapshot.attachments.some((a) => a.id === id)) {
@@ -12178,10 +12284,11 @@
     ["السياحة والخدمات", [["services", "services", "السياحة والخدمات", "تأشيرات وطيران وفنادق ونقل ورحلات"]]],
     ["المشتريات والمخزون", [["umrah-contracts", "documents", "التعاقدات والمخزون", "سعات مشتركة للبرامج والخدمات"], ["umrah-procurement", "accounts", "التزامات البرامج", "طلبات التوفير والتزامات الموردين"], ["suppliers", "suppliers", "الموردون", "الالتزامات والعقود والحركة"], ["purchaseorders", "suppliers", "أوامر الشراء", "الطلب والاعتماد والاستلام قبل فاتورة المورد"]]],
     ["المالية والمحاسبة", [["invoices", "invoices", "الفواتير", "مبيعات وموردين وتسويات"], ["receipts", "receipts", "سندات القبض", "التحصيل والتخصيص وطرق الدفع"], ["payments", "payments", "سندات الصرف", "السداد والاعتمادات"], ["expenses", "expenses", "المصروفات", "مدفوع ومستحق ومقدم"], ["settlements", "suppliers", "التسويات والإلغاءات", "تسويات الموردين والعملاء ورسوم الإلغاء والشطب"], ["accruals", "clock", "الاستحقاقات والإيراد المؤجل", "إيراد مقدم ومستحق والاعتراف حسب تاريخ الخدمة"], ["assets", "accounts", "الأصول الثابتة", "سجل الأصول والإهلاك والاستبعاد"], ["loans", "payments", "القروض والمخصصات", "التمويل والفوائد والمخصصات"], ["budgets", "reports", "الموازنات", "موازنات الحسابات ومراكز التكلفة ومقارنة الفعلي"], ["cheques", "documents", "الشيكات", "واردة وصادرة والتحصيل والارتداد"], ["treasury", "treasury", "الخزن والبنوك", "السيولة والتحويل والمطابقة"], ["journal", "journal", "القيود اليومية", "القيود اليدوية والمرحلة"], ["accounts", "accounts", "دليل الحسابات", "شجرة الحسابات المحمية"], ["trial", "trial", "ميزان المراجعة", "الحركة والأرصدة"], ["costcenters", "costcenters", "مراكز التكلفة", "تحليل الربحية"], ["currencies", "currencies", "العملات وأسعار الصرف", "الأسعار وإعادة التقييم"], ["taxes", "reports", "الضرائب", "الأكواد وحسابات المدخلات والمخرجات"], ["periods", "clock", "الفترات المالية", "الفتح والإقفال والسنة المالية"]]],
-    ["التقارير والرقابة", [["workcenter", "activity", "مركز العمل اليومي", "كل ما يحتاج تنفيذًا الآن في مكان واحد"], ["owner", "dashboard", "لوحة الإدارة", "المؤشرات التنفيذية للإدارة العليا"], ["reports", "reports", "التقارير", "مالية وتشغيلية وضريبية"], ["approvals", "shield", "الاعتمادات", "العمليات التي تنتظر قرارًا"], ["audit", "audit", "الرقابة المالية", "فحص سلامة القيود والبيانات"], ["activity", "activity", "سجل النشاط", "من فعل ماذا ومتى"]]],
+    ["التقارير والرقابة", [["workcenter", "activity", "مركز العمل اليومي", "كل ما يحتاج تنفيذًا الآن في مكان واحد"], ["owner", "dashboard", "لوحة الإدارة", "المؤشرات التنفيذية للإدارة العليا"], ["reports", "reports", "التقارير", "مالية وتشغيلية وضريبية"], ["approvals", "shield", "الاعتمادات", "العمليات التي تنتظر قرارًا"], ["audit", "audit", "الرقابة المالية", "فحص سلامة القيود والبيانات"]]],
     ["الإدارة والإعدادات", [["market-readiness", "check", "جاهزية البيع والتشغيل", "فحص ذاتي قبل تسليم النظام للعميل"], ["quick-guide", "info", "دليل البدء السريع", "خطوات إعداد الشركة وبدء أول دورة عمل"], ["users", "users", "المستخدمون والصلاحيات", "الدخول والأدوار وحدود الاعتماد"], ["branches", "customers", "الفروع", "الفروع وصلاحيات الوصول"], ["documents", "documents", "مركز المستندات", "الأرشيف والمرفقات"], ["sessions", "users", "الجلسات والأجهزة", "الأجهزة المتصلة وإنهاء الجلسات"], ["dataexchange", "csv", "استيراد وتصدير", "Excel وCSV ونقل البيانات"], ["support", "info", "الدعم وحالة النظام", "التشخيص والترخيص وحالة الاتصال"], ["settings", "settings", "الإعدادات", "بيانات الشركة والسياسات والطباعة"]]]
   ];
   var adminNav = Nav.find((x) => x[0] === "الإدارة والإعدادات")?.[1];
+  if (adminNav) adminNav.push(["activity", "activity", "سجل النشاط والتنبيهات", "متابعة العمليات وقنوات التنبيه"]);
   if (adminNav && !adminNav.some((x) => x[0] === "period-archiving")) adminNav.splice(1, 0, ["backup-center", "backup", "النسخ الاحتياطي والاستعادة", "نسخ كاملة + استعادة + نسخ خادمية"], ["period-archiving", "archive", "الأرشفة الذكية", "إغلاق الفترات والأرشيف وصحة البيانات"]);
   var SuiteWorkspaceNav = {
     umrah: [
@@ -24169,10 +24276,177 @@
       return this.head("مركز الرقابة المالية", "فحص موحد للدورة المحاسبية والمستندية بدل إنشاء قسم رقابة مكرر.", `<button class="btn ghost" data-pages-action="rerunIntegrity">فحص سلامة الدورة الآن</button><button class="btn primary" data-pages-action="autoFix">إصلاح الآمن فقط</button>`) + `<div class="info-note">آخر فحص: ${formatDateTime(report.checkedAt)} • ${report.durationMs} مللي ثانية • شمل ${report.counts.journals} قيدًا و${report.counts.invoices} فاتورة و${report.counts.purchaseOrders} أمر شراء و${report.counts.parties} طرفًا.</div><div class="card mt-16"><div class="audit-overview"><div class="health-ring" style="--health:${health}"><strong>${health}%</strong><small>سلامة النظام</small></div><div class="grid kpi-grid" style="margin:0">${UI5.kpi("أخطاء حرجة", crit.length, "تمنع الاعتماد", crit.length ? "bad" : "good", "warning")}${UI5.kpi("تنبيهات", warn.length, "تحتاج متابعة", "warn", "shield")}${UI5.kpi("قيود", report.counts.journals, "تم فحصها", "info", "journal")}${UI5.kpi("فواتير", report.counts.invoices, "تم فحصها", "purple", "invoices")}</div></div></div>${Object.keys(report.categories).length ? `<div class="card mt-16"><h3>نطاق الفحص</h3><div class="integrity-category-grid">${Object.entries(report.categories).map(([k, n]) => `<div><span>${esc(labels[k] || k)}</span><b>${n}</b></div>`).join("")}</div></div>` : ""}<div class="split-equal mt-16"><div class="card"><h3>الأخطاء الحرجة</h3>${crit.length ? crit.map(issue).join("") : '<div class="audit-ok">✓ لا توجد أخطاء حرجة</div>'}</div><div class="card"><h3>التنبيهات</h3>${warn.length ? warn.map(issue).join("") : '<div class="audit-ok">✓ لا توجد تنبيهات</div>'}</div></div>`;
     },
     activity() {
+      setTimeout(() => {
+        const root = document.querySelector("[data-manager-activity]");
+        if (root) void bindManagerActivity(root);
+      }, 0);
+      return this.head("سجل النشاط والتنبيهات", "") + `<div data-manager-activity dir="rtl"><div class="actions">
+            <button type="button" class="btn primary" data-activity-tab="log">سجل النشاط</button>
+            <button type="button" class="btn soft" data-activity-tab="settings">إعدادات التنبيهات</button>
+            </div><div class="mt-16" data-activity-log>${APP.offlineEdition ? this.activityLocal() : ""}</div>
+            <div class="mt-16" data-activity-settings hidden></div></div>`;
+    },
+    activityLocal() {
       const range = S(Store.get("settings").activityRange || "30d"), days = { day: 1, "7d": 7, "30d": 30, "365d": 365, all: 99999 }[range] || 30, cut = Date.now() - days * 864e5, items = (Store.get("auditLog") || []).filter((x) => range === "all" || Date.parse(x.date) >= cut).slice(0, 1e3), rows = items.map((x) => this.row(x.id, `<td>${formatDateTime(x.date)}</td><td>${esc(byId(Store.get("users"), x.userId)?.name || "نظام")}</td><td><b>${esc(activityActionLabel(x.action))}</b></td><td>${esc(entityLabel(x.entity))}</td><td>${esc(x.entityId || "-")}</td><td>${esc(x.summary || x.details || "-")}</td><td>${x.changes?.length ? `<div class="audit-change-list">${x.changes.slice(0, 5).map((c) => `<div><b>${esc(c.label || c.field)}</b><span>${esc(c.before === "" ? "—" : sl(c.before))} → ${esc(c.after === "" ? "—" : sl(c.after))}</span></div>`).join("")}</div>` : "-"}</td>`)), opt = /* @__PURE__ */ __name((v, l) => `<option value="${v}" ${range === v ? "selected" : ""}>${l}</option>`, "opt");
-      return this.head("سجل النشاط", "", `<button class="btn soft" data-pages-action="showServerAudit">سجل الخادم</button>`) + `<div class="card activity-history-toolbar"><div class="field"><label>عرض النشاط</label><select data-activity-range="1">${opt("day", "آخر 24 ساعة")}${opt("7d", "آخر 7 أيام")}${opt("30d", "آخر 30 يومًا")}${opt("365d", "آخر سنة")}${opt("all", "كل السجل")}</select></div><details class="danger-actions-menu"><summary class="btn small ghost">إدارة السجل</summary><button class="btn small danger" data-pages-action="clearActivity" data-pages-kind="all">تنظيف السجل يدويًا</button></details><small class="muted">${items.length} ظاهر من ${(Store.get("auditLog") || []).length}. مسح السجل لا يحذف أي فاتورة أو قيد أو مستند مالي.</small></div>` + UI5.table(["التاريخ والوقت", "المستخدم", "الإجراء", "النوع", "المرجع الداخلي", "الملخص", "ما الذي تغير؟"], rows, "لا يوجد نشاط");
+      return `<div class="card activity-history-toolbar"><div class="field"><label>عرض النشاط</label><select data-activity-range="1">${opt("day", "آخر 24 ساعة")}${opt("7d", "آخر 7 أيام")}${opt("30d", "آخر 30 يومًا")}${opt("365d", "آخر سنة")}${opt("all", "كل السجل")}</select></div><small class="muted">${items.length} ظاهر من ${(Store.get("auditLog") || []).length}.</small></div>` + UI5.table(["التاريخ والوقت", "المستخدم", "الإجراء", "النوع", "المرجع الداخلي", "الملخص", "ما الذي تغير؟"], rows, "لا يوجد نشاط");
     }
   };
+  var activityOperations = { create: "إضافة", update: "تعديل", cancel: "إلغاء", remove: "حذف", post: "ترحيل", reverse: "عكس", void: "إلغاء", confirm: "تأكيد", approve: "اعتماد" };
+  async function activityRequest(path, method = "GET", input) {
+    const response = await fetch("/api/activity/" + path, {
+      method,
+      headers: ServerStore.headers(),
+      credentials: "include",
+      cache: "no-store",
+      body: input ? JSON.stringify(input) : void 0
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(response.status === 403 ? "يتطلب هذا الإجراء صلاحية مدير الشركة" : result.error || "تعذر تنفيذ الطلب");
+    return result;
+  }
+  __name(activityRequest, "activityRequest");
+  async function bindManagerActivity(root) {
+    const log = root.querySelector("[data-activity-log]");
+    const settings = root.querySelector("[data-activity-settings]");
+    const say = /* @__PURE__ */ __name((element, message) => {
+      element.textContent = message;
+    }, "say");
+    const bind = /* @__PURE__ */ __name((element, selector, work) => {
+      element.querySelectorAll(selector).forEach((button) => {
+        button.onclick = async () => {
+          button.disabled = true;
+          try {
+            await work(button);
+          } catch (error) {
+            say(element.querySelector('[role="status"]'), error instanceof Error ? error.message : "تعذر تنفيذ الطلب");
+          } finally {
+            button.disabled = false;
+          }
+        };
+      });
+    }, "bind");
+    async function showLog() {
+      say(log, "جارٍ تحميل السجل…");
+      try {
+        let render = function() {
+          const rows = items.flatMap((item) => item.changes.filter(
+            (event) => (!operation.value || event.operation === operation.value) && (!date.value || String(event.occurredAt || item.created_at).slice(0, 10) >= date.value) && [event.actorName, event.documentNo, event.recordId].some((value) => String(value || "").toLowerCase().includes(search.value.trim().toLowerCase()))
+          ).map((event) => `<tr><td>${esc(formatDateTime(event.occurredAt || item.created_at))}</td><td>${esc(event.actorName || "—")}</td>
+                    <td>${esc(activityOperations[String(event.operation)] || event.operation)} ${esc(event.label)}</td>
+                    <td>${esc(event.documentNo || event.recordId || "—")}</td><td>${event.source === "offline" ? "وارد من جهاز Offline" : "محفوظ على الخادم"}</td>
+                    <td><details><summary>التفاصيل</summary><div>${esc(event.party || "")}${event.branchId ? " · " + esc(event.branchId) : ""}</div>
+                    <div>${esc(event.actorRole || event.deviceName || "")}</div>${event.source === "offline" ? "<div>وقت الاستلام " + esc(formatDateTime(item.created_at)) + "</div>" : ""}
+                    ${renderActivityDiff(event.previous, event.updated)}${renderActivityDelivery(item)}</details></td></tr>`));
+          results.innerHTML = UI5.table(["الوقت", "الموظف", "العملية", "المستند", "المصدر", "التفاصيل"], rows, "لا توجد عمليات ضمن الفلتر", { search: false });
+        };
+        __name(render, "render");
+        const { items } = await activityRequest("events");
+        log.innerHTML = `<div class="card activity-history-toolbar"><label>الموظف أو رقم المستند <input type="search" data-activity-search></label>
+                <label>من تاريخ <input type="date" data-activity-date></label><label>الإجراء <select data-activity-operation><option value="">الكل</option>
+                ${Object.entries(activityOperations).map(([id, label]) => `<option value="${id}">${label}</option>`).join("")}</select></label></div><div data-activity-results></div>`;
+        const search = log.querySelector("[data-activity-search]"), date = log.querySelector("[data-activity-date]"), operation = log.querySelector("[data-activity-operation]"), results = log.querySelector("[data-activity-results]");
+        search.oninput = date.oninput = operation.onchange = render;
+        render();
+      } catch (error) {
+        say(log, error instanceof Error ? error.message : "تعذر تحميل السجل");
+      }
+    }
+    __name(showLog, "showLog");
+    async function showSettings() {
+      say(settings, "جارٍ تحميل الإعدادات…");
+      try {
+        if (APP.offlineEdition) {
+          const configured = OfflineActivity.registration();
+          settings.innerHTML = `<div class="card"><h3>مزامنة نشاط هذا الجهاز</h3>
+                    ${configured ? `<p>الأحداث المعلقة: ${await OfflineActivity.pending()}</p><button type="button" class="btn primary" data-activity-sync>إرسال المعلق</button>` : '<label>عنوان خادم الشركة <input type="url" data-device-server placeholder="https://"></label> <label>رمز تفعيل الجهاز <input type="password" autocomplete="off" data-device-token></label> <button type="button" class="btn primary" data-activity-configure>ربط الجهاز</button>'}
+                    <p role="status" aria-live="polite"></p></div>`;
+          bind(settings, "[data-activity-configure]", async () => {
+            OfflineActivity.configure(settings.querySelector("[data-device-server]").value.trim(), settings.querySelector("[data-device-token]").value.trim());
+            await showSettings();
+          });
+          bind(settings, "[data-activity-sync]", async () => {
+            await OfflineActivity.sync();
+            await showSettings();
+          });
+          return;
+        }
+        const state = await activityRequest("alerts");
+        const devices = await activityRequest("devices");
+        settings.innerHTML = `<div class="card"><h3>قنوات التنبيه</h3>
+                <label>مستوى التنبيهات <select data-alert-level><option value="important">المهم فقط</option><option value="all" ${state.level === "all" ? "selected" : ""}>كل الأنشطة</option></select></label>
+                <p><label><input type="checkbox" data-alert-email ${state.email_enabled ? "checked" : ""} ${state.emailVerified ? "" : "disabled"}> البريد الإلكتروني</label> · ${state.emailVerified ? "البريد موثّق" : "وثّق بريد حساب المدير لتفعيله"}</p>
+                <p><label><input type="checkbox" data-alert-telegram ${state.telegram_enabled ? "checked" : ""} ${state.linked ? "" : "disabled"}> Telegram</label>
+                · ${state.linked ? "مرتبط" : state.telegramConfigured ? "بانتظار الربط" : "يتطلب إعداد الخادم"}</p>
+                <div class="actions"><button type="button" class="btn primary" data-alert-save>حفظ</button>
+                ${state.telegramConfigured ? '<button type="button" class="btn soft" data-alert-pair>ربط Telegram</button>' : ""}
+                <button type="button" class="btn soft" data-alert-test="telegram" ${state.telegram_enabled ? "" : "disabled"}>اختبار Telegram</button>
+                <button type="button" class="btn soft" data-alert-test="email" ${state.email_enabled ? "" : "disabled"}>اختبار البريد</button></div>
+                <p role="status" aria-live="polite"></p></div><div class="card mt-16"><h3>أجهزة Offline</h3>
+                <label>اسم الجهاز <input data-device-name maxlength="120"></label> <button type="button" class="btn soft" data-device-enroll>إنشاء رمز جهاز</button>
+                <div data-device-secret></div>${devices.items.map((device) => `<p>${esc(device.name)} · ${device.last_seen_at ? esc(formatDateTime(device.last_seen_at)) : "لم تصل أحداث بعد"}
+                ${device.active ? `<button type="button" class="btn small ghost" data-device-revoke="${esc(device.id)}">إلغاء التفعيل</button>` : " · موقوف"}</p>`).join("")}</div>`;
+        const status = settings.querySelector('[role="status"]');
+        bind(settings, "[data-alert-save]", async () => {
+          await activityRequest("alerts", "POST", {
+            action: "save",
+            level: settings.querySelector("[data-alert-level]").value,
+            email: settings.querySelector("[data-alert-email]").checked,
+            telegram: settings.querySelector("[data-alert-telegram]").checked
+          });
+          await showSettings();
+          say(settings.querySelector('[role="status"]'), "تم حفظ الإعدادات");
+        });
+        bind(settings, "[data-alert-pair]", async () => {
+          const result = await activityRequest("alerts", "POST", { action: "pair" }), url = new URL(result.url);
+          if (url.origin !== "https://t.me") throw new Error("رابط الربط غير صالح");
+          status.innerHTML = `<a href="${esc(url.href)}" target="_blank" rel="noopener noreferrer">افتح البوت واضغط Start</a> ثم أعد فتح تبويب الإعدادات.`;
+        });
+        bind(settings, "[data-alert-test]", async (button) => {
+          await activityRequest("alerts", "POST", { action: "test", channel: button.dataset.alertTest });
+          say(status, "أضيف الإشعار التجريبي إلى قائمة الإرسال");
+        });
+        bind(settings, "[data-device-enroll]", async () => {
+          const { token } = await activityRequest("devices", "POST", { name: settings.querySelector("[data-device-name]").value.trim() });
+          say(settings.querySelector("[data-device-secret]"), "انسخ رمز التفعيل الآن: " + token);
+        });
+        bind(settings, "[data-device-revoke]", async (button) => {
+          await activityRequest("devices?id=" + encodeURIComponent(button.dataset.deviceRevoke || ""), "DELETE");
+          await showSettings();
+        });
+      } catch (error) {
+        say(settings, error instanceof Error ? error.message : "تعذر تحميل الإعدادات");
+      }
+    }
+    __name(showSettings, "showSettings");
+    root.querySelectorAll("[data-activity-tab]").forEach((button) => {
+      button.onclick = () => {
+        const active2 = button.dataset.activityTab === "settings";
+        for (const tab of root.querySelectorAll("[data-activity-tab]")) {
+          tab.classList.toggle("primary", tab === button);
+          tab.classList.toggle("soft", tab !== button);
+          tab.setAttribute("aria-pressed", String(tab === button));
+        }
+        log.hidden = active2;
+        settings.hidden = !active2;
+        if (active2) void showSettings();
+        else if (!APP.offlineEdition) void showLog();
+      };
+    });
+    if (!APP.offlineEdition) await showLog();
+  }
+  __name(bindManagerActivity, "bindManagerActivity");
+  function renderActivityDiff(previous, updated) {
+    const before = previous, after = updated;
+    const labels = { status: "الحالة", total: "الإجمالي", amount: "المبلغ", billedAmount: "قيمة الفاتورة", currency: "العملة", reason: "السبب", voidReason: "سبب الإلغاء", cancelReason: "سبب الإلغاء", name: "الاسم", type: "النوع", active: "نشط", role: "الدور", viewCosts: "عرض التكاليف", approvalLimit: "حد الاعتماد", allowedBranchIds: "الفروع", permissions: "الصلاحيات" };
+    return Object.entries(labels).filter(([key]) => before?.[key] !== after?.[key]).map(([key, label]) => `<div><b>${label}</b> ${esc(before?.[key] ?? "—")} ← ${esc(after?.[key] ?? "—")}</div>`).join("");
+  }
+  __name(renderActivityDiff, "renderActivityDiff");
+  function renderActivityDelivery(item) {
+    const delivery = item.delivery || [];
+    const labels = { pending: "معلق", sending: "قيد الإرسال", sent: "مرسل", failed: "فشل" };
+    return delivery.map((entry) => `<div>${entry.channel === "telegram" ? "Telegram" : "البريد"} · ${esc(labels[entry.status] || "—")}</div>`).join("");
+  }
+  __name(renderActivityDelivery, "renderActivityDelivery");
 
   // src/ui/settings-pages.ts
   var Pages_Settings = {
@@ -27770,7 +28044,7 @@
       return registerPresentationPwa(BrowserPlatform.pwa);
     }
   };
-  PWA.register();
+  if (APP.offlineEdition) PWA.register();
 
   // src/bootstrap.ts
   __set_composeAccountingPageDeps(composeAccountingPageDeps2);

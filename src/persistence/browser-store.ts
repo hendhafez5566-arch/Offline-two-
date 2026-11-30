@@ -94,8 +94,8 @@ const OfflineActivity={
   finally{this.busy=false}
  }
 };
-if(typeof window.addEventListener==='function')window.addEventListener('online',()=>void OfflineActivity.sync());
-if(APP.offlineEdition&&typeof indexedDB!=='undefined'&&typeof window.setInterval==='function')window.setInterval(()=>void OfflineActivity.sync(),30000);
+if(typeof window.addEventListener==='function')window.addEventListener('online',():void=>{void OfflineActivity.sync()});
+if(APP.offlineEdition&&typeof indexedDB!=='undefined'&&typeof window.setInterval==='function')window.setInterval(():void=>{void OfflineActivity.sync()},30000);
 
 type SaveOptions={silentUi?:boolean;background?:boolean};
 type SaveResult={deferred?:boolean;durable?:boolean;indexedDb?:boolean;server?:boolean;serverAvailable?:boolean;cache?:boolean};

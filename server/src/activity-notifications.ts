@@ -13,13 +13,24 @@ const labels: Record<string,string> = {invoices:'فاتورة',receipts:'سند 
 const important = new Set(['invoices','receipts','payments','invoiceAdjustments','users','journals']);
 const admin = (user: Row) => user.role==='admin'||(user.permissions && typeof user.permissions==='object' && 'all' in user.permissions && user.permissions.all===true);
 const isVerified = (user: Row) => Boolean(user.emailVerifiedAt && text(user.email));
+function capabilities(value:unknown){
+    if(!value||typeof value!=='object')return [];
+    return Object.entries(value).flatMap(([name,grant])=>{
+        if(!/^[\w-]{1,60}$/.test(name))return [];
+        if(grant===true||grant===1)return [name];
+        if(!grant||typeof grant!=='object')return [];
+        return Object.entries(grant).filter(([action,allowed])=>/^[\w-]{1,60}$/.test(action)&&(allowed===true||allowed===1))
+            .map(([action])=>name+'.'+action);
+    }).sort().slice(0,300);
+}
+
 
 function summary(collection: string, row: Row, state:State) {
     const fields = collection==='users' ? ['role','active','viewCosts','allowedBranchIds','approvalLimit','permissions']
         : collection==='customers' ? ['name','type','active']
         : ['status','total','amount','currency','reason','voidReason','cancelReason'];
     const data = Object.fromEntries(fields.filter(key=>Object.hasOwn(row,key)).map(key=>[key,
-        ['permissions','allowedBranchIds'].includes(key) ? (key==='permissions'?'تغيرت الصلاحيات':Array.isArray(row[key])?row[key].slice(0,100).map(text).filter(Boolean):[]) : typeof row[key]==='string'?text(row[key]):typeof row[key]==='number'||typeof row[key]==='boolean'?row[key]:null]));
+        ['permissions','allowedBranchIds'].includes(key) ? (key==='permissions'?capabilities(row[key]).join(', '):Array.isArray(row[key])?row[key].slice(0,100).map(text).filter(Boolean):[]) : typeof row[key]==='string'?text(row[key]):typeof row[key]==='number'||typeof row[key]==='boolean'?row[key]:null]));
     if (collection==='invoices' && Array.isArray(row.lines)) {
         data.billedAmount = row.lines.reduce((sum,item: Row)=>{
             const precision=Number(entries(state,'currencies').find(c=>c.code===row.currency)?.decimals??2);
@@ -50,7 +61,7 @@ export function activityChanges(before: State, after: State, actor: Row) {
             const partyId=row.partyId||row.customerId;
             const party=entries(after,row.partyType==='supplier'||row.kind==='supplier'?'suppliers':'customers').find(item=>item.id===partyId);
             changes.push({collection,label:labels[collection],recordId:id,documentNo:text(row.no),branchId:text(row.branchId),
-                actorName:text(actor.name)||text(actor.username),actorRole:text(actor.role),actorCapabilities:actor.permissions&&typeof actor.permissions==='object'?Object.entries(actor.permissions).flatMap(([name,value])=>value===true?[text(name)]:value&&typeof value==='object'?Object.entries(value).filter(([,granted])=>granted===true).map(([action])=>text(name)+'.'+text(action)):[]).slice(0,300):[],party:text(party?.name),
+                actorName:text(actor.name)||text(actor.username),actorRole:text(actor.role),actorCapabilities:capabilities(actor.permissions),party:text(party?.name),
                 important:important.has(collection),operation:collection==='journals'?'reverse':!prior?'create':!current?'remove':row.status==='void'||row.status==='cancelled'?'cancel':'update',
                 source:'online',previous,updated});
         }
