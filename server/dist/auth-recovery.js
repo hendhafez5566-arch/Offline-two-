@@ -13,19 +13,19 @@ function recoveryAllowed(req, t, email) { const key = `${t}|${clientIp(req)}|${e
     return true;
 } if (x.count >= 4)
     return false; x.count++; return true; }
-async function sendMail(to, subject, text, html) { const apiKey = String(process.env.RESEND_API_KEY || '').trim(), from = String(process.env.EMAIL_FROM || '').trim(), replyTo = String(process.env.EMAIL_REPLY_TO || '').trim(); if (!apiKey || !from)
-    return { sent: false, configured: false }; const payload = { from, to: [to], subject, text, html }; if (replyTo)
+export async function sendMail(to, subject, text, html, idempotencyKey = '') { const apiKey = String(process.env.RESEND_API_KEY || '').trim(), from = String(process.env.EMAIL_FROM || '').trim(), replyTo = String(process.env.EMAIL_REPLY_TO || '').trim(); if (!apiKey || !from)
+    return { sent: false, configured: false }; const payload = { from, to: [to], subject, text, ...(html ? { html } : {}) }; if (replyTo)
     payload.reply_to = replyTo; try {
-    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) }, body: JSON.stringify(payload), signal: AbortSignal.timeout(10000) });
     const b = await r.json().catch(() => ({}));
     if (!r.ok) {
-        console.warn('Email send failed', r.status, b?.message || b?.error || '');
+        console.warn('Email send failed', r.status);
         return { sent: false, configured: true };
     }
     return { sent: true, configured: true, id: String(b?.id || '') };
 }
 catch (e) {
-    console.warn('Email send failed', e?.message || e);
+    console.warn('Email send failed', e?.name || 'network_error');
     return { sent: false, configured: true };
 } }
 async function storeToken(t, user, purpose, email, hours) { const token = randomToken(), hash = sha(token); await pool.query('delete from erp_auth_tokens where tenant_key=$1 and user_id=$2 and purpose=$3 and consumed_at is null', [t, user.id, purpose]); await pool.query(`insert into erp_auth_tokens(token_hash,tenant_key,user_id,purpose,email,expires_at) values($1,$2,$3,$4,$5,now()+($6||' hours')::interval)`, [hash, t, user.id, purpose, email, String(hours)]); return token; }
@@ -36,7 +36,7 @@ export function emailRecoveryStatus() { const s = mailSettings(); return { confi
 export async function issueEmailVerification(t, user, req) { const email = normalizeEmail(user?.email); if (!emailOk(email))
     return { sent: false, configured: mailConfigured(), reason: 'invalid_email' }; if (!mailConfigured())
     return { sent: false, configured: false }; const base = runtimeUrl(req); if (!base)
-    return { sent: false, configured: true, reason: 'public_url_missing' }; const token = await storeToken(t, user, 'verify_email', email, 24), link = `${base}/?verifyEmail=${encodeURIComponent(token)}`, company = 'Elhafez Tourism — نظام السياحة والحج والعمرة'; return sendMail(email, 'تفعيل البريد الإلكتروني لحساب Elhafez Tourism — نظام السياحة والحج والعمرة', `مرحبًا ${user.name || ''}\n\nفعّل بريدك الإلكتروني من الرابط التالي خلال 24 ساعة:\n${link}\n\nاسم المستخدم: ${user.username || ''}\n\nإذا لم تطلب ذلك فتجاهل الرسالة.`, `<div dir="rtl" style="font-family:Arial,sans-serif;line-height:1.8"><h2>تفعيل البريد الإلكتروني</h2><p>مرحبًا ${escapeHtml(user.name || '')}</p><p>اضغط الزر التالي لتفعيل البريد الخاص بحسابك في ${company}. الرابط صالح لمدة 24 ساعة.</p><p><a href="${link}" style="display:inline-block;padding:10px 18px;background:#173a63;color:#fff;text-decoration:none;border-radius:8px">تفعيل البريد</a></p><p>اسم المستخدم: <b>${escapeHtml(user.username || '')}</b></p><p style="color:#666">إذا لم تطلب ذلك فتجاهل الرسالة.</p></div>`); }
+    return { sent: false, configured: true, reason: 'public_url_missing' }; const token = await storeToken(t, user, 'verify_email', email, 24), link = `${base}/api/connected?verifyEmail=${encodeURIComponent(token)}`, company = 'Elhafez Tourism — نظام السياحة والحج والعمرة'; return sendMail(email, 'تفعيل البريد الإلكتروني لحساب Elhafez Tourism — نظام السياحة والحج والعمرة', `مرحبًا ${user.name || ''}\n\nفعّل بريدك الإلكتروني من الرابط التالي خلال 24 ساعة:\n${link}\n\nاسم المستخدم: ${user.username || ''}\n\nإذا لم تطلب ذلك فتجاهل الرسالة.`, `<div dir="rtl" style="font-family:Arial,sans-serif;line-height:1.8"><h2>تفعيل البريد الإلكتروني</h2><p>مرحبًا ${escapeHtml(user.name || '')}</p><p>اضغط الزر التالي لتفعيل البريد الخاص بحسابك في ${company}. الرابط صالح لمدة 24 ساعة.</p><p><a href="${link}" style="display:inline-block;padding:10px 18px;background:#173a63;color:#fff;text-decoration:none;border-radius:8px">تفعيل البريد</a></p><p>اسم المستخدم: <b>${escapeHtml(user.username || '')}</b></p><p style="color:#666">إذا لم تطلب ذلك فتجاهل الرسالة.</p></div>`); }
 export async function requestRecovery(t, emailRaw, req) { const email = normalizeEmail(emailRaw); if (!emailOk(email))
     throw Object.assign(new Error('اكتب بريدًا إلكترونيًا صحيحًا'), { statusCode: 400 }); if (!mailConfigured())
     throw Object.assign(new Error('خدمة البريد غير مهيأة على الخادم بعد'), { statusCode: 503 }); if (!recoveryAllowed(req, t, email))
@@ -45,7 +45,7 @@ export async function requestRecovery(t, emailRaw, req) { const email = normaliz
     await issueEmailVerification(t, user, req);
     return { ok: true };
 } const base = runtimeUrl(req); if (!base)
-    throw Object.assign(new Error('رابط النظام العام غير مهيأ'), { statusCode: 503 }); const token = await storeToken(t, user, 'reset_password', email, 0.5), link = `${base}/?resetPassword=${encodeURIComponent(token)}`; await sendMail(email, 'استعادة حساب Elhafez Tourism — نظام السياحة والحج والعمرة', `اسم المستخدم: ${user.username || ''}\n\nلتعيين كلمة مرور جديدة افتح الرابط التالي خلال 30 دقيقة:\n${link}\n\nإذا لم تطلب ذلك فتجاهل الرسالة.`, `<div dir="rtl" style="font-family:Arial,sans-serif;line-height:1.8"><h2>استعادة الحساب</h2><p>اسم المستخدم الخاص بك: <b>${escapeHtml(user.username || '')}</b></p><p>لتعيين كلمة مرور جديدة اضغط الزر التالي. الرابط صالح لمدة 30 دقيقة ويستخدم مرة واحدة فقط.</p><p><a href="${link}" style="display:inline-block;padding:10px 18px;background:#173a63;color:#fff;text-decoration:none;border-radius:8px">تعيين كلمة مرور جديدة</a></p><p style="color:#666">إذا لم تطلب ذلك فتجاهل الرسالة.</p></div>`); return { ok: true }; }
+    throw Object.assign(new Error('رابط النظام العام غير مهيأ'), { statusCode: 503 }); const token = await storeToken(t, user, 'reset_password', email, 0.5), link = `${base}/api/connected?resetPassword=${encodeURIComponent(token)}`; await sendMail(email, 'استعادة حساب Elhafez Tourism — نظام السياحة والحج والعمرة', `اسم المستخدم: ${user.username || ''}\n\nلتعيين كلمة مرور جديدة افتح الرابط التالي خلال 30 دقيقة:\n${link}\n\nإذا لم تطلب ذلك فتجاهل الرسالة.`, `<div dir="rtl" style="font-family:Arial,sans-serif;line-height:1.8"><h2>استعادة الحساب</h2><p>اسم المستخدم الخاص بك: <b>${escapeHtml(user.username || '')}</b></p><p>لتعيين كلمة مرور جديدة اضغط الزر التالي. الرابط صالح لمدة 30 دقيقة ويستخدم مرة واحدة فقط.</p><p><a href="${link}" style="display:inline-block;padding:10px 18px;background:#173a63;color:#fff;text-decoration:none;border-radius:8px">تعيين كلمة مرور جديدة</a></p><p style="color:#666">إذا لم تطلب ذلك فتجاهل الرسالة.</p></div>`); return { ok: true }; }
 export async function verifyEmailToken(t, tokenRaw, req) { const token = String(tokenRaw || '').trim(); if (token.length < 32)
     throw Object.assign(new Error('رابط التفعيل غير صالح'), { statusCode: 400 }); const hash = sha(token); return withTx(async (c) => { const tr = await c.query(`select * from erp_auth_tokens where token_hash=$1 and tenant_key=$2 and purpose='verify_email' and consumed_at is null and expires_at>now() for update`, [hash, t]); if (!tr.rowCount)
     throw Object.assign(new Error('رابط التفعيل منتهي أو تم استخدامه'), { statusCode: 400 }); const tok = tr.rows[0], row = await currentStateForUpdate(c, t); if (!row)

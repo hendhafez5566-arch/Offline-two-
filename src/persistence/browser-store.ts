@@ -32,6 +32,71 @@ const RestoreJournal={
  }
 };
 
+type ActivityRegistration={server:string;token:string;since:string};
+type DeviceActivity={id:string;date:string;entity:string;action:string;entityId?:string;userName?:string;documentNo?:string;party?:string;branchId?:string;amount?:number;currency?:string;registration:string};
+const activityCollections:Record<string,string>={invoice:'invoices',receipt:'receipts',payment:'payments',booking:'bookings',umrahBooking:'umrahBookings',customer:'customers',user:'users'};
+const OfflineActivity={
+ key:'elhafez_activity_device_v1',
+ busy:false,
+ registration():ActivityRegistration|null{
+  try{return JSON.parse(localStorage.getItem(this.key)||'null')}catch{return null}
+ },
+ configure(server:string,token:string){
+  const url=new URL(server);
+  if(url.protocol!=='https:'||url.username||url.password||!/^[-\w]{43}$/.test(token))throw new Error('رابط HTTPS ورمز الجهاز مطلوبان');
+  if(this.registration())throw new Error('هذا الجهاز مرتبط بالفعل');
+  localStorage.setItem(this.key,JSON.stringify({server:url.origin,token,since:new Date().toISOString()}));
+ },
+ capture(data:ERPData){
+  const config=APP.offlineEdition&&this.registration();
+  if(!config)return;
+  const previous=((data.activityQueue||[]) as DeviceActivity[]).filter(row=>row.registration===config.since);
+  const ack=this.acknowledged(config);
+  const byId=new Map<string,DeviceActivity>(previous.map(row=>[row.id,row]));
+  const supported=['invoice','receipt','payment','booking','umrahBooking','customer','user'];
+  const actions=['create','post','update','update-nonfinancial','cancel','void','reverse','confirm','delete','approve'];
+  for(const row of data.auditLog||[]){
+   if(String(row.date)<config.since||!supported.includes(row.entity)||!actions.includes(row.action)||byId.has(row.id))continue;
+   const collection=activityCollections[row.entity];
+   const document=(data[collection] as Record<string,string|number|undefined>[]|undefined)?.find(record=>record.id===row.entityId);
+   const party=(document?.partyType==='supplier'?data.suppliers:data.customers)?.find(record=>record.id===(document?.partyId||document?.customerId));
+   const number=Number(document?.amount??document?.total);
+   byId.set(row.id,{id:row.id,date:row.date,entity:row.entity,action:row.action,entityId:row.entityId,userName:row.userName,
+       documentNo:S(document?.no),party:party?.name,branchId:row.branchId,amount:Number.isFinite(number)?number:undefined,
+       currency:S(document?.currency),registration:config.since});
+  }
+  data.activityQueue=[...byId.values()].filter(row=>!ack.has(row.id));
+ },
+ acknowledged(config:ActivityRegistration){
+  try{return new Set<string>(JSON.parse(localStorage.getItem(this.key+':ack:'+config.since)||'[]'))}catch{return new Set<string>()}
+ },
+ async pending(){
+  const config=this.registration();if(!config)return 0;
+  const ack=this.acknowledged(config),stored=await DataStore.localGet() as ERPData|null;
+  return ((stored?.activityQueue||[]) as DeviceActivity[]).filter(row=>row.registration===config.since&&!ack.has(row.id)).length;
+ },
+ async sync(){
+  if(!APP.offlineEdition||this.busy||navigator.onLine===false)return;
+  const config=this.registration();if(!config)return;
+  this.busy=true;
+  try{
+   const stored=await DataStore.localGet() as ERPData|null,ack=this.acknowledged(config);
+   const pending=((stored?.activityQueue||[]) as DeviceActivity[]).filter(row=>row.registration===config.since&&!ack.has(row.id)).slice(0,30);
+   if(!pending.length)return;
+   const response=await fetch(config.server+'/api/activity/device-events',{method:'POST',credentials:'omit',
+       headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.token},
+       body:JSON.stringify({events:pending}),signal:AbortSignal.timeout(10000)});
+   if(!response.ok)return;
+   const body=await response.json(),sent=new Set(pending.map(row=>row.id));
+   for(const id of body.received||[])if(sent.has(id))ack.add(id);
+   localStorage.setItem(this.key+':ack:'+config.since,JSON.stringify([...ack]));
+  }catch{/* Keep the durable queue for retry. */}
+  finally{this.busy=false}
+ }
+};
+if(typeof window.addEventListener==='function')window.addEventListener('online',()=>void OfflineActivity.sync());
+if(APP.offlineEdition&&typeof indexedDB!=='undefined'&&typeof window.setInterval==='function')window.setInterval(()=>void OfflineActivity.sync(),30000);
+
 type SaveOptions={silentUi?:boolean;background?:boolean};
 type SaveResult={deferred?:boolean;durable?:boolean;indexedDb?:boolean;server?:boolean;serverAvailable?:boolean;cache?:boolean};
 type SaveBase=(render?:boolean,options?:SaveOptions)=>Promise<SaveResult>;
@@ -55,6 +120,7 @@ const DB={pendingFileRemovals:new Set<string>(),restoring:false,durableRevision:
  persist(){
   if(this.restoring)throw new Error('الاستعادة جارية؛ انتظر اكتمالها');
   const revision=++this.saveRevision;this.data.meta.storageRevision=revision;
+  OfflineActivity.capture(this.data);
   const snapshot=deep(this.data);
   this.pendingSaves++;
   const remoteExpected=ServerStore.available===true||!!ServerStore.remoteRequired?.();
@@ -62,7 +128,7 @@ const DB={pendingFileRemovals:new Set<string>(),restoring:false,durableRevision:
   if(remoteExpected){try{localStorage.removeItem(APP.storage)}catch(_){}}
   else{try{serialized=JSON.stringify(snapshot)}catch(_){}}
   const run=()=>DataStore.put(snapshot,this.durableRevision).then(async r=>{
-   if(r.local)this.durableRevision=revision;
+   if(r.local){this.durableRevision=revision;void OfflineActivity.sync();}
    if((remoteExpected?r.remote:r.local)){for(const id of this.pendingFileRemovals){if(!snapshot.attachments.some(a=>a.id===id)){try{await AttachmentStore.remove(id);this.pendingFileRemovals.delete(id)}catch(e){console.error('[attachments] deferred deletion failed',e)}}}}
    // A failed IndexedDB write must never publish the rejected candidate to the boot fallback.
    // If IndexedDB cannot open at all, localStorage remains the supported primary local store.
@@ -109,3 +175,5 @@ export { DB, DBEnsureAccountingLifecycleBase, DataStore, RestoreJournal, factory
 export type { ERPData };
 
 if(typeof window!=='undefined')window.addEventListener('beforeunload',e=>{if(DB.pendingSaves>0||DB.lastSaveError){e.preventDefault();e.returnValue=''}});
+
+export { OfflineActivity };

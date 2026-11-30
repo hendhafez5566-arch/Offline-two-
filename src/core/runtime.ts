@@ -80,6 +80,15 @@ const natureLabel=n=>({debit:'مدين',credit:'دائن'})[n]||n;
 const expenseModeLabel=m=>({paid:'مدفوع الآن',accrued:'مستحق',prepaid:'مصروف مقدم'})[m]||m;
 
 const APP={name:'Elhafez',product:'نظام السياحة والحج والعمرة',descriptionAr:'نظام إدارة شركات السياحة والحج والعمرة',manufacturer:'Elhafez Technology',tagline:'حلول البرمجيات والذكاء الاصطناعي',version:'32.5.73',offlineEdition:true,schema:'erp-professional-suite-v32.2-commercial-offline',storage:'erp_professional_suite_v32_2_commercial_offline',session:'erp_suite_v32_2_commercial_offline_user',filesDb:'erp_professional_suite_v32_2_commercial_offline_files',dataDb:'erp_professional_suite_v32_2_commercial_offline_data',tenantStorage:'erp_suite_v32_2_commercial_offline_tenant',legacyStorage:'',legacyFilesDb:''};
+if (document.querySelector?.('meta[name="erp-accounting-mode"][content="connected"]')) {
+ APP.offlineEdition=false;
+ APP.storage+='_connected';
+ APP.session+='_connected';
+ APP.dataDb+='_connected';
+ APP.filesDb+='_connected';
+ APP.tenantStorage+='_connected';
+}
+
 const Device={isMobileHardware(){const coarse=matchMedia?.('(any-pointer: coarse)')?.matches||false,touch=N(navigator.maxTouchPoints)>0,smallPhysical=Math.min(N(screen.width)||9999,N(screen.height)||9999)<=900,ua=/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);return ua||(touch&&coarse&&smallPhysical)},apply(){document.documentElement.classList.toggle('mobile-device',this.isMobileHardware())}};Device.apply();
 const PrefixDefaults={customer:'C',supplier:'S',agent:'A',lead:'L',quotation:'Q',purchaseOrder:'PO',program:'U',booking:'B',service:'SV',salesInvoice:'SI',purchaseInvoice:'PI',creditNote:'CN',debitNote:'DN',receipt:'R',payment:'P',expense:'E',journal:'J',transfer:'T',commission:'M',costCenter:'CC',treasury:'TR',attachment:'AT',approval:'AP',cashCount:'CT',reconciliation:'BR',fxRevaluation:'FX',partyNetting:'NET'};
 const StatusCatalog={
