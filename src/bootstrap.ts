@@ -405,6 +405,7 @@ function composeLegacyTourismDeps(operations: {
     ensureServiceCommission(service: TourismService): unknown;
 }): TourismWorkflowDeps {
     return {
+        money: composeBusinessMoney(), baseCurrency:()=>DB.data.settings.baseCurrency,
         repository: {
             get services() {
                 return DB.data.services;

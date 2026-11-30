@@ -128,6 +128,22 @@ async def main():
                 Transactions.voidReceipt(collection.id,'عكس تحصيل الوساطة');
                 Transactions.cancelService(brokerage.id,'إلغاء اختبار الوساطة');
                 check(Accounting.accountBalance('4200').net===netBefore&&Accounting.accountBalance('2760').net===0,'brokerage cancellation reverses net revenue and clearing');
+                Currency.setRate('USD',50,date);
+                const fxSupplier=Transactions.addSupplier({name:'مورد وساطة أجنبي',currency:'USD'});
+                const fxBrokerage=Transactions.addService({type:service.type,customerId:customer.id,supplierId:fxSupplier.id,
+                    accountingRole:'intermediary',inventoryMode:'external',status:'confirmed',sale:20000,cost:360,
+                    saleCurrency:'EGP',costCurrency:'USD',saleTaxId:'VAT14',date});
+                const taxed=DB.data.invoices.find(i=>i.id===fxBrokerage.customerInvoiceId);
+                const fxPayable=DB.data.invoices.find(i=>i.id===fxBrokerage.supplierInvoiceId);
+                check(Invoices.total(taxed)===20280&&Invoices.total(fxPayable)===360&&fxPayable.currency==='USD','tax is applied to the 2,000 fee and the 360 USD payable stays in its own currency');
+                check(Accounting.accountBalance('4200').net-netBefore===-2000&&Accounting.accountBalance('2760').net===0,'FX brokerage posts net revenue and clears supplier share');
+                const dollarTreasury=Transactions.createTreasury({name:'خزنة الدولار',type:'cash',currency:'USD',opening:1000,date,silent:true});
+                const fxPayment=Transactions.addPayment({date,partyType:'supplier',partyId:fxSupplier.id,
+                    treasuryId:dollarTreasury.id,invoiceId:fxPayable.id,currency:'USD',amount:180});
+                check(Invoices.remaining(fxPayable)===180,'partial supplier settlement preserves foreign balance');
+                Transactions.voidPayment(fxPayment.id,'عكس سداد الوساطة بالعملة الأجنبية');
+                Transactions.cancelService(fxBrokerage.id,'إلغاء اختبار الوساطة والضريبة');
+                check(Accounting.accountBalance('4200').net===netBefore&&Accounting.accountBalance('2760').net===0,'taxed FX brokerage reversed');
                 UI.openPage('umrah-bookings');
                 check(!!document.querySelector('#pages [data-umrah-wizard-start]'),'booking opens from list');
                 UI.openPage('umrah-costing');

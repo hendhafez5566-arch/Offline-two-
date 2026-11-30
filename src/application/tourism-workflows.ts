@@ -23,19 +23,34 @@ const TourismWorkflows = {
             const intermediary = s.accountingRole === 'intermediary';
             const remittance = BusinessValues.number(s.externalCost);
             const clearingAccount = '2760';
-            if (intermediary && (!(remittance > 0) || !(s.sale > remittance) || !s.supplierId ||
-                (s.externalCostCurrency || s.costCurrency) !== s.saleCurrency ||
-                (s.saleTaxId || 'TAX0') !== 'TAX0' || (s.costTaxId || 'TAX0') !== 'TAX0')) {
-                throw new Error('الوساطة تتطلب موردًا ومبلغًا مستحقًا له أقل من إجمالي التحصيل، وبنفس العملة ودون ضريبة في هذا المسار');
+            const remittanceCurrency = s.externalCostCurrency || s.costCurrency;
+            let remittanceInSaleCurrency = remittance;
+            if (intermediary) {
+                if (!(remittance > 0) || !s.supplierId || (s.costTaxId || 'TAX0') !== 'TAX0') {
+                    throw new Error('اختر مقدم الخدمة وأدخل إجمالي المبلغ المستحق له دون فصل ضريبة مشتريات باسم الشركة');
+                }
+                if (remittanceCurrency !== s.saleCurrency) {
+                    const supplierBase = d.money.round(d.money.toBase(remittance,remittanceCurrency,s.date),d.baseCurrency());
+                    const saleRate = d.money.rate(s.saleCurrency,s.date);
+                    if (!(saleRate > 0)) throw new Error('سعر صرف عملة البيع غير متاح');
+                    remittanceInSaleCurrency = d.money.round(supplierBase/saleRate,s.saleCurrency);
+                    if (d.money.round(remittanceInSaleCurrency*saleRate,d.baseCurrency()) !== supplierBase) {
+                        throw new Error('تعذرت مطابقة المبلغ المستحق للمورد بعد التقريب بعملة التحصيل');
+                    }
+                }
+                if (!(s.sale > remittanceInSaleCurrency)) {
+                    throw new Error('إجمالي التحصيل قبل ضريبة العمولة يجب أن يتجاوز حصة مقدم الخدمة');
+                }
+                s.remittanceInSaleCurrency = remittanceInSaleCurrency;
             }
             if (s.sale > 0) {
                 const lines = [{
                     description: intermediary ? 'إيراد عمولة الوساطة' : s.description || s.type,
-                    qty: 1, price: intermediary ? s.sale - remittance : s.sale,
+                    qty: 1, price: intermediary ? d.money.round(s.sale - remittanceInSaleCurrency,s.saleCurrency) : s.sale,
                     discount: 0, taxId: s.saleTaxId || 'TAX0', accountId: '4200', costCenterId: s.costCenterId
                 }];
                 if (intermediary) lines.push({
-                    description: 'مبلغ لحساب مقدم الخدمة', qty: 1, price: remittance,
+                    description: 'مبلغ لحساب مقدم الخدمة', qty: 1, price: remittanceInSaleCurrency,
                     discount: 0, taxId: 'TAX0', accountId: clearingAccount, costCenterId: s.costCenterId
                 });
                 const inv: BusinessInvoice = d.invoices.create({

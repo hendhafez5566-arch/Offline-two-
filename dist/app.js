@@ -2055,14 +2055,31 @@
         const intermediary = s.accountingRole === "intermediary";
         const remittance = BusinessValues.number(s.externalCost);
         const clearingAccount = "2760";
-        if (intermediary && (!(remittance > 0) || !(s.sale > remittance) || !s.supplierId || (s.externalCostCurrency || s.costCurrency) !== s.saleCurrency || (s.saleTaxId || "TAX0") !== "TAX0" || (s.costTaxId || "TAX0") !== "TAX0")) {
-          throw new Error("الوساطة تتطلب موردًا ومبلغًا مستحقًا له أقل من إجمالي التحصيل، وبنفس العملة ودون ضريبة في هذا المسار");
+        const remittanceCurrency = s.externalCostCurrency || s.costCurrency;
+        let remittanceInSaleCurrency = remittance;
+        if (intermediary) {
+          if (!(remittance > 0) || !s.supplierId || (s.costTaxId || "TAX0") !== "TAX0") {
+            throw new Error("اختر مقدم الخدمة وأدخل إجمالي المبلغ المستحق له دون فصل ضريبة مشتريات باسم الشركة");
+          }
+          if (remittanceCurrency !== s.saleCurrency) {
+            const supplierBase = d.money.round(d.money.toBase(remittance, remittanceCurrency, s.date), d.baseCurrency());
+            const saleRate = d.money.rate(s.saleCurrency, s.date);
+            if (!(saleRate > 0)) throw new Error("سعر صرف عملة البيع غير متاح");
+            remittanceInSaleCurrency = d.money.round(supplierBase / saleRate, s.saleCurrency);
+            if (d.money.round(remittanceInSaleCurrency * saleRate, d.baseCurrency()) !== supplierBase) {
+              throw new Error("تعذرت مطابقة المبلغ المستحق للمورد بعد التقريب بعملة التحصيل");
+            }
+          }
+          if (!(s.sale > remittanceInSaleCurrency)) {
+            throw new Error("إجمالي التحصيل قبل ضريبة العمولة يجب أن يتجاوز حصة مقدم الخدمة");
+          }
+          s.remittanceInSaleCurrency = remittanceInSaleCurrency;
         }
         if (s.sale > 0) {
           const lines = [{
             description: intermediary ? "إيراد عمولة الوساطة" : s.description || s.type,
             qty: 1,
-            price: intermediary ? s.sale - remittance : s.sale,
+            price: intermediary ? d.money.round(s.sale - remittanceInSaleCurrency, s.saleCurrency) : s.sale,
             discount: 0,
             taxId: s.saleTaxId || "TAX0",
             accountId: "4200",
@@ -2071,7 +2088,7 @@
           if (intermediary) lines.push({
             description: "مبلغ لحساب مقدم الخدمة",
             qty: 1,
-            price: remittance,
+            price: remittanceInSaleCurrency,
             discount: 0,
             taxId: "TAX0",
             accountId: clearingAccount,
@@ -11569,7 +11586,7 @@
         title = "ربحية الخدمات";
         headers = ["الخدمة", "النوع", "العميل", "البيع", "التكلفة", "الربح"];
         for (const x of DB2.data.services.filter((x2) => branchOk(x2) && live(x2) && (!from || x2.date >= from) && (!to || x2.date <= to))) {
-          const broker = x.accountingRole === "intermediary", sale = broker ? N(x.sale) - N(x.externalCost) : x.sale, cost = broker ? 0 : x.cost, p = Currency2.toBase(sale, x.saleCurrency, x.date) - Currency2.toBase(cost, x.costCurrency || x.saleCurrency, x.date);
+          const broker = x.accountingRole === "intermediary", sale = broker ? N(x.sale) - N(x.remittanceInSaleCurrency ?? x.externalCost) : x.sale, cost = broker ? 0 : x.cost, p = Currency2.toBase(sale, x.saleCurrency, x.date) - Currency2.toBase(cost, x.costCurrency || x.saleCurrency, x.date);
           rows.push([x.no, x.type, Actions.partyName("customer", x.customerId), money(sale, x.saleCurrency), money(cost, x.costCurrency || x.saleCurrency), money(p, base)]);
         }
       } else if (type === "commissions") {
@@ -16543,8 +16560,8 @@
       FormsDocument.getElementById("modalSubtitle").textContent = financialLocked ? "الأثر المالي مقفول بعد الترحيل؛ التفاصيل التشغيلية فقط قابلة للتعديل." : "ابحث عن الأطراف مباشرة، وحدد عمولة الخدمة إن وجدت.";
       FormsDocument.getElementById("modalIcon").innerHTML = icon("services");
       FormsDocument.getElementById("modalSubmitText").textContent = "حفظ الخدمة";
-      FormsDocument.getElementById("modalBody").innerHTML = `<div class="form-grid"><div class="field"><label>التاريخ</label><input name="date" type="date" value="${s?.date || today()}" ${s ? "readonly" : ""}></div><div class="field"><label>نوع الخدمة</label><select name="type" data-form-service-fields="1" ${financialLocked ? "disabled" : ""}>${typeItems.map((x) => `<option value="${esc(x.value)}" ${x.value === s?.type ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div>${this.picker("customerId", "العميل", "customer", customerValue, { placeholder: "اكتب اسم العميل أو كوده أو هاتفه...", required: true, disabled: financialLocked })}${this.picker("supplierId", "المورد", "supplier", supplierValue, { placeholder: "ابحث عن المورد...", required: false, disabled: financialLocked })}${financialLocked ? "" : `<div class="field"><label>صفة الشركة في المعاملة</label><select name="accountingRole"><option value="principal">مقدم الخدمة</option><option value="intermediary" ${s?.accountingRole === "intermediary" ? "selected" : ""}>وسيط</option></select></div><div class="field"><label>سعر البيع</label><input name="sale" type="number" min="0" value="${s?.sale || 0}"></div><div class="field"><label>عملة البيع</label><select name="saleCurrency">${cur.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.saleCurrency || FormDefinitionQueries.baseCurrency(formDeps())) ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>تكلفة الشراء أو المبلغ المستحق للمورد في الوساطة</label><input name="cost" type="number" min="0" value="${s?.externalCost ?? s?.cost ?? 0}"></div><div class="field"><label>عملة الشراء الخارجي</label><select name="costCurrency">${cur.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.externalCostCurrency || s?.costCurrency || FormDefinitionQueries.baseCurrency(formDeps())) ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div>${!s ? `<div class="field"><label>الحفظ</label><select name="status"><option value="draft">مسودة</option><option value="confirmed">تأكيد وترحيل</option></select></div>` : ""}`}</div><div class="field mt-16"><label>البيان / ملاحظات</label><textarea name="description">${esc(s?.description || "")}</textarea></div><details class="form-section mt-16"><summary>المورد والمندوب والتعاقدات وتفاصيل الخدمة</summary>
- <div class="form-grid"><div class="field"><label>مصدر التنفيذ</label><select name="inventoryMode" ${financialLocked ? "disabled" : ""}><option value="auto" ${s?.inventoryMode === "auto" ? "selected" : ""}>تلقائي — استخدم مخزون الشركة أولًا</option><option value="inventory" ${s?.inventoryMode === "inventory" ? "selected" : ""}>من مخزون/تعاقد الشركة فقط</option><option value="external" ${!s?.inventoryMode || s.inventoryMode === "external" ? "selected" : ""}>شراء خارجي من مورد</option></select></div><div class="field"><label>التعاقد/المخزون — اختياري</label><select id="serviceInventoryContract" name="inventoryContractId" ${financialLocked ? "disabled" : ""}>${typeof TourismServiceInventory !== "undefined" ? TourismServiceInventory.optionsHtml(s?.type || typeItems[0]?.value || "", s?.inventorySource?.contractId || "") : '<option value="">تلقائي</option>'}</select></div>${this.picker("agentId", "المندوب", "agent", agentValue, { placeholder: "ابحث عن المندوب...", required: false, disabled: financialLocked })}<div class="field"><label>المديونية</label><select name="billToAgent" ${financialLocked ? "disabled" : ""}><option value="no" ${s?.billTo !== "agent" ? "selected" : ""}>على العميل</option><option value="yes" ${s?.billTo === "agent" ? "selected" : ""}>على المندوب</option></select></div>${financialLocked ? "" : `<div class="field"><label>ضريبة البيع</label><select name="saleTaxId">${this.taxItems("sales").map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.saleTaxId || "TAX0") ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>استحقاق العميل</label><input name="dueDate" type="date" value="${s?.dueDate || today()}"></div><div class="field"><label>ضريبة التكلفة</label><select name="costTaxId">${this.taxItems("purchase").map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.costTaxId || "TAX0") ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>استحقاق المورد</label><input name="supplierDueDate" type="date" value="${s?.supplierDueDate || today()}"></div><div class="field"><label>مركز التكلفة</label><select name="costCenterId"><option value="">بدون</option>${cc.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.costCenterId || "CC-TOUR") ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>طريقة عمولة المندوب</label><select name="commissionMode"><option value="auto" ${(s?.commissionMode || "auto") === "auto" ? "selected" : ""}>تلقائي حسب قاعدة المندوب</option><option value="fixed" ${s?.commissionMode === "fixed" ? "selected" : ""}>مبلغ ثابت لهذه الخدمة</option><option value="percent" ${s?.commissionMode === "percent" ? "selected" : ""}>نسبة من سعر البيع</option><option value="none" ${s?.commissionMode === "none" ? "selected" : ""}>بدون عمولة</option></select></div><div class="field"><label>قيمة / نسبة العمولة</label><input name="commissionValue" type="number" min="0" step="0.01" value="${s?.commissionValue || 0}"><div class="field-hint">تُستخدم فقط عند اختيار مبلغ ثابت أو نسبة.</div></div><div class="field"><label>عملة العمولة</label><select name="commissionCurrency">${cur.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.commissionCurrency || s?.saleCurrency || FormDefinitionQueries.baseCurrency(formDeps())) ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div>`}</div>
+      FormsDocument.getElementById("modalBody").innerHTML = `<div class="form-grid"><div class="field"><label>التاريخ</label><input name="date" type="date" value="${s?.date || today()}" ${s ? "readonly" : ""}></div><div class="field"><label>نوع الخدمة</label><select name="type" data-form-service-fields="1" ${financialLocked ? "disabled" : ""}>${typeItems.map((x) => `<option value="${esc(x.value)}" ${x.value === s?.type ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div>${this.picker("customerId", "العميل", "customer", customerValue, { placeholder: "اكتب اسم العميل أو كوده أو هاتفه...", required: true, disabled: financialLocked })}${this.picker("supplierId", "المورد", "supplier", supplierValue, { placeholder: "ابحث عن المورد...", required: false, disabled: financialLocked })}${financialLocked ? "" : `<div class="field"><label>صفة الشركة في المعاملة</label><select name="accountingRole"><option value="principal">مقدم الخدمة</option><option value="intermediary" ${s?.accountingRole === "intermediary" ? "selected" : ""}>وسيط</option></select></div><div class="field"><label>إجمالي البيع قبل الضريبة</label><input name="sale" type="number" min="0" value="${s?.sale || 0}"></div><div class="field"><label>عملة البيع</label><select name="saleCurrency">${cur.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.saleCurrency || FormDefinitionQueries.baseCurrency(formDeps())) ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>تكلفة الشراء أو المبلغ المستحق للمورد في الوساطة</label><input name="cost" type="number" min="0" value="${s?.externalCost ?? s?.cost ?? 0}"></div><div class="field"><label>عملة الشراء الخارجي</label><select name="costCurrency">${cur.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.externalCostCurrency || s?.costCurrency || FormDefinitionQueries.baseCurrency(formDeps())) ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div>${!s ? `<div class="field"><label>الحفظ</label><select name="status"><option value="draft">مسودة</option><option value="confirmed">تأكيد وترحيل</option></select></div>` : ""}`}</div><div class="field mt-16"><label>البيان / ملاحظات</label><textarea name="description">${esc(s?.description || "")}</textarea></div><details class="form-section mt-16"><summary>المورد والمندوب والتعاقدات وتفاصيل الخدمة</summary>
+ <div class="form-grid"><div class="field"><label>مصدر التنفيذ</label><select name="inventoryMode" ${financialLocked ? "disabled" : ""}><option value="auto" ${s?.inventoryMode === "auto" ? "selected" : ""}>تلقائي — استخدم مخزون الشركة أولًا</option><option value="inventory" ${s?.inventoryMode === "inventory" ? "selected" : ""}>من مخزون/تعاقد الشركة فقط</option><option value="external" ${!s?.inventoryMode || s.inventoryMode === "external" ? "selected" : ""}>شراء خارجي من مورد</option></select></div><div class="field"><label>التعاقد/المخزون — اختياري</label><select id="serviceInventoryContract" name="inventoryContractId" ${financialLocked ? "disabled" : ""}>${typeof TourismServiceInventory !== "undefined" ? TourismServiceInventory.optionsHtml(s?.type || typeItems[0]?.value || "", s?.inventorySource?.contractId || "") : '<option value="">تلقائي</option>'}</select></div>${this.picker("agentId", "المندوب", "agent", agentValue, { placeholder: "ابحث عن المندوب...", required: false, disabled: financialLocked })}<div class="field"><label>المديونية</label><select name="billToAgent" ${financialLocked ? "disabled" : ""}><option value="no" ${s?.billTo !== "agent" ? "selected" : ""}>على العميل</option><option value="yes" ${s?.billTo === "agent" ? "selected" : ""}>على المندوب</option></select></div>${financialLocked ? "" : `<div class="field"><label>ضريبة البيع أو عمولة الوساطة</label><select name="saleTaxId">${this.taxItems("sales").map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.saleTaxId || "TAX0") ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>استحقاق العميل</label><input name="dueDate" type="date" value="${s?.dueDate || today()}"></div><div class="field"><label>ضريبة التكلفة</label><select name="costTaxId">${this.taxItems("purchase").map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.costTaxId || "TAX0") ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>استحقاق المورد</label><input name="supplierDueDate" type="date" value="${s?.supplierDueDate || today()}"></div><div class="field"><label>مركز التكلفة</label><select name="costCenterId"><option value="">بدون</option>${cc.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.costCenterId || "CC-TOUR") ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>طريقة عمولة المندوب</label><select name="commissionMode"><option value="auto" ${(s?.commissionMode || "auto") === "auto" ? "selected" : ""}>تلقائي حسب قاعدة المندوب</option><option value="fixed" ${s?.commissionMode === "fixed" ? "selected" : ""}>مبلغ ثابت لهذه الخدمة</option><option value="percent" ${s?.commissionMode === "percent" ? "selected" : ""}>نسبة من سعر البيع</option><option value="none" ${s?.commissionMode === "none" ? "selected" : ""}>بدون عمولة</option></select></div><div class="field"><label>قيمة / نسبة العمولة</label><input name="commissionValue" type="number" min="0" step="0.01" value="${s?.commissionValue || 0}"><div class="field-hint">تُستخدم فقط عند اختيار مبلغ ثابت أو نسبة.</div></div><div class="field"><label>عملة العمولة</label><select name="commissionCurrency">${cur.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.commissionCurrency || s?.saleCurrency || FormDefinitionQueries.baseCurrency(formDeps())) ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div>`}</div>
  <div id="serviceDynamic" class="form-grid"></div>
  </details>${financialLocked ? `<div class="form-intro mt-12">حالة فاتورة العميل: <b>${sl(s?.billingStatus || FormDefinitionQueries.invoice(formDeps(), s?.customerInvoiceId)?.status || "-")}</b>${s?.commissionId ? ` • العمولة: <b>${sl(FormDefinitionQueries.commission(formDeps(), s.commissionId)?.status || "pending")}</b>` : ""}</div>` : ""}`;
       modal.classList.add("show");
@@ -25008,10 +25025,10 @@
         toast(e.message, "error");
       }
     },
-    postExpense(id) {
+    async postExpense(id) {
       try {
         AccessControl.require("expenses", "edit");
-        const e = byId(Store.get("expenses"), id), r = Store.atomic("postExpense", () => Transactions2.postExpense(e, {}));
+        const e = byId(Store.get("expenses"), id), r = await Store.atomicAsync("postExpense", async () => Transactions2.postExpense(e, {}), { strict: true });
         toast(r?.pendingApproval ? `تم إرسال المصروف للاعتماد ${r.approval.no}` : "تم ترحيل المصروف", r?.pendingApproval ? "warning" : "ok");
       } catch (e) {
         toast(e.message, "error");
@@ -25031,18 +25048,18 @@
     voidExpense(id) {
       try {
         const execute = DocumentWorkflows.prepareVoidExpense(composeLegacyActionDeps(), id);
-        UI5.reasonAction("عكس المصروف", "سيتم عكس الأثر المالي المرتبط بالمصروف.", (r) => {
-          execute(r);
+        UI5.reasonAction("عكس المصروف", "سيتم عكس الأثر المالي المرتبط بالمصروف.", async (r) => {
+          await Store.atomicAsync("voidExpense", async () => execute(r), { strict: true });
           toast("تم عكس المصروف");
         });
       } catch (e) {
         toast(e.message, "error");
       }
     },
-    recognizePrepaid(id) {
+    async recognizePrepaid(id) {
       try {
         const execute = DocumentWorkflows.prepareRecognizePrepaid(composeLegacyActionDeps(), id);
-        execute();
+        await Store.atomicAsync("recognizePrepaid", async () => execute(), { strict: true });
         toast("تم إثبات قسط المصروف");
       } catch (e) {
         toast(e.message, "error");
@@ -25051,8 +25068,8 @@
     reversePrepaid(id) {
       try {
         const execute = DocumentWorkflows.prepareReversePrepaid(composeLegacyActionDeps(), id);
-        UI5.reasonAction("عكس قسط المصروف المقدم", "اكتب سبب عكس القسط.", (r) => {
-          execute(r);
+        UI5.reasonAction("عكس قسط المصروف المقدم", "اكتب سبب عكس القسط.", async (r) => {
+          await Store.atomicAsync("reversePrepaid", async () => execute(r), { strict: true });
           toast("تم عكس القسط");
         });
       } catch (e) {
@@ -25202,15 +25219,19 @@
         ActionsDocument3.getElementById("modalSubmitText").textContent = "تسجيل الإيداع";
         ActionsDocument3.getElementById("modalBody").innerHTML = `<div class="field"><label>الحساب البنكي</label><select name="bankId" required>${banks.map((t) => `<option value="${esc(t.id)}">${esc(t.name)} — ${esc(t.currency)}</option>`).join("")}</select></div>`;
         m.classList.add("show");
-        f.onsubmit = (e) => {
+        f.onsubmit = async (e) => {
           e.preventDefault();
+          if (f.dataset.busy === "1") return;
+          f.dataset.busy = "1";
           try {
             const tid = new FormData(f).get("bankId");
-            Store.atomic("depositCheque", () => Transactions2.depositCheque(id, tid));
+            await Store.atomicAsync("depositCheque", async () => Transactions2.depositCheque(id, tid), { strict: true });
             UI5.closeModal(true);
             toast("تم تسجيل إيداع الشيك");
           } catch (err) {
             toast(err.message, "error");
+          } finally {
+            delete f.dataset.busy;
           }
         };
       } catch (e) {
@@ -25229,15 +25250,19 @@
         ActionsDocument3.getElementById("modalSubmitText").textContent = "تحصيل";
         ActionsDocument3.getElementById("modalBody").innerHTML = `<div class="field"><label>الحساب البنكي</label><select name="bankId" required>${banks.map((t) => `<option value="${esc(t.id)}">${esc(t.name)} — ${esc(t.currency)}</option>`).join("")}</select></div>`;
         m.classList.add("show");
-        f.onsubmit = (e) => {
+        f.onsubmit = async (e) => {
           e.preventDefault();
+          if (f.dataset.busy === "1") return;
+          f.dataset.busy = "1";
           try {
             const tid = new FormData(f).get("bankId");
-            Store.atomic("clearCheque", () => Transactions2.clearCheque(id, tid));
+            await Store.atomicAsync("clearCheque", async () => Transactions2.clearCheque(id, tid), { strict: true });
             UI5.closeModal(true);
             toast("تم تحديث الشيك");
           } catch (err) {
             toast(err.message, "error");
+          } finally {
+            delete f.dataset.busy;
           }
         };
       } catch (e) {
@@ -25247,8 +25272,8 @@
     bounceCheque(id) {
       try {
         const execute = DocumentWorkflows.prepareBounceCheque(composeLegacyActionDeps(), id);
-        UI5.reasonAction("ارتداد أو إلغاء الشيك", "اكتب السبب.", (r) => {
-          execute(r);
+        UI5.reasonAction("ارتداد أو إلغاء الشيك", "اكتب السبب.", async (r) => {
+          await Store.atomicAsync("bounceCheque", async () => execute(r), { strict: true });
           toast("تم عكس الشيك");
         });
       } catch (e) {
@@ -25294,25 +25319,29 @@
         ActionsDocument3.getElementById("modalSubmitText").textContent = "ترحيل";
         ActionsDocument3.getElementById("modalBody").innerHTML = `<div class="field"><label>التاريخ</label><input name="date" type="date" value="${today()}" required></div>`;
         m.classList.add("show");
-        f.onsubmit = (e) => {
+        f.onsubmit = async (e) => {
           e.preventDefault();
+          if (f.dataset.busy === "1") return;
+          f.dataset.busy = "1";
           try {
             const d = S(new FormData(f).get("date") || "");
-            Store.atomic("fxRevalue", () => Accounting2.fxRevalue(d));
+            await Store.atomicAsync("fxRevalue", async () => Accounting2.fxRevalue(d), { strict: true });
             UI5.closeModal(true);
             toast("تم ترحيل إعادة تقييم العملات");
           } catch (err) {
             toast(err.message, "error");
+          } finally {
+            delete f.dataset.busy;
           }
         };
       } catch (e) {
         toast(e.message, "error");
       }
     },
-    postManualJournal(id) {
+    async postManualJournal(id) {
       try {
         const execute = DocumentWorkflows.preparePostManualJournal(composeLegacyActionDeps(), id);
-        execute();
+        await Store.atomicAsync("postManualJournal", async () => execute(), { strict: true });
         toast("تم ترحيل القيد");
       } catch (e) {
         toast(e.message, "error");
@@ -25332,18 +25361,18 @@
     reverseManualJournal(id) {
       try {
         const execute = DocumentWorkflows.prepareReverseManualJournal(composeLegacyActionDeps(), id);
-        UI5.reasonAction("عكس القيد", "اكتب سبب عكس القيد.", (r) => {
-          execute(r);
+        UI5.reasonAction("عكس القيد", "اكتب سبب عكس القيد.", async (r) => {
+          await Store.atomicAsync("reverseManualJournal", async () => execute(r), { strict: true });
           toast("تم عكس القيد");
         });
       } catch (e) {
         toast(e.message, "error");
       }
     },
-    runRecurringJournal(id) {
+    async runRecurringJournal(id) {
       try {
         const execute = DocumentWorkflows.prepareRunRecurringJournal(composeLegacyActionDeps(), id);
-        execute();
+        await Store.atomicAsync("runRecurringJournal", async () => execute(), { strict: true });
         toast("تم إنشاء مسودة من القالب");
       } catch (e) {
         toast(e.message, "error");
@@ -28304,6 +28333,8 @@
   __name(composeLegacyApprovalDeps2, "composeLegacyApprovalDeps");
   function composeLegacyTourismDeps2(operations) {
     return {
+      money: composeBusinessMoney(),
+      baseCurrency: /* @__PURE__ */ __name(() => DB2.data.settings.baseCurrency, "baseCurrency"),
       repository: {
         get services() {
           return DB2.data.services;
