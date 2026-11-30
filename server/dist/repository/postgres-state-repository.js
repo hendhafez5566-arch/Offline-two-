@@ -43,7 +43,7 @@ export function clientPayload(payload, user, license) { const p = structuredClon
     delete u.passwordSalt;
     delete u.password;
 } const allowed = allowedBranches(user, payload); if (allowed) {
-    for (const name of (mayViewCosts(user) ? BRANCH_COLLECTIONS : [...BRANCH_COLLECTIONS, 'customers', 'agents']))
+    for (const name of (mayViewCosts(user) ? BRANCH_COLLECTIONS : [...BRANCH_COLLECTIONS, 'customers', 'agents', 'leads', 'followups']))
         p[name] = (p[name] || []).filter((x) => !x.branchId || allowed.has(String(x.branchId)));
     p.branches = (p.branches || []).filter((b) => allowed.has(String(b.id)));
 } return projectCostRestrictedState(p, user); }

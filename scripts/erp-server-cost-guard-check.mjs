@@ -47,4 +47,20 @@ assert.deepEqual(merged.secretFutureCollection,latest.secretFutureCollection);
 assert.throws(()=>mergeScopedPayload(state,{...view,invoices:[...view.invoices,{id:'inject'}]},restricted),{statusCode:403});
 assert.throws(()=>mergeScopedPayload(state,{...view,customers:[...view.customers,{id:'customer-b',branchId:'a'}]},restricted),{statusCode:403});
 assert.throws(()=>mergeScopedPayload(state,{...view,customers:[{id:'customer-a',branchId:'b'}]},restricted),{statusCode:403});
+const crmState={...state,leads:[
+ {id:'lead-a',branchId:'a',name:'Before',privateCost:777},
+ {id:'lead-b',branchId:'b',name:'Other branch'}
+],followups:[{id:'follow-b',leadId:'lead-b',result:'Private'}]};
+const crmView=clientPayload(crmState,restricted,{});
+assert.equal(crmView.leads.length,1);
+assert.equal(crmView.followups.length,0);
+assert.ok(!JSON.stringify(crmView).includes('777'));
+crmView.leads[0].name='Updated inquiry';
+crmView.followups.push({id:'follow-a',leadId:'lead-a',result:'Called',userId:'spoof'});
+const crmSaved=mergeScopedPayload(crmState,crmView,restricted);
+assert.equal(crmSaved.leads[0].privateCost,777);
+assert.equal(crmSaved.leads[0].name,'Updated inquiry');
+assert.equal(crmSaved.followups.find(row=>row.id==='follow-a').userId,'staff');
+assert.ok(crmSaved.followups.some(row=>row.id==='follow-b'));
+assert.throws(()=>mergeScopedPayload(crmState,{...crmView,followups:[{id:'follow-a',leadId:'lead-b'}]},restricted),{statusCode:403});
 console.log('Server cost projection and preservation: PASS');
