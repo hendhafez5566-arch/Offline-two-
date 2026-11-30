@@ -65,8 +65,11 @@ assert.match(await connected.text(),/content="connected"/);
 console.log('PASS committed customer change, staff permissions, tenant isolation, protected audit, Offline idempotency and device revocation');
 if(process.argv.includes("--browser")){
     const {spawnSync}=await import('node:child_process');
+    const browserDevice=expect(await req('activity/devices',{cookie:manager,method:'POST',data:{name:'Chromium Offline'}}),201).body;
     const browser=spawnSync('python',['scripts/manager-activity-browser-check.py'],{
-        stdio:'inherit',env:{...process.env,ERP_TEST_URL:base.origin,ERP_TEST_TENANT:tenant,ERP_TEST_COOKIE:manager}
+        stdio:'inherit',env:{...process.env,ERP_TEST_URL:base.origin,ERP_TEST_TENANT:tenant,ERP_TEST_COOKIE:manager,ERP_TEST_DEVICE:browserDevice.token}
     });
     assert.equal(browser.status,0,browser.error?.message);
+    const updated=expect(await req('activity/events',{cookie:manager}),200).body.items;
+    assert.equal(updated.filter(item=>item.changes[0].deviceName==='Chromium Offline').length,1);
 }
