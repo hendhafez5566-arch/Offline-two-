@@ -51,9 +51,22 @@ async def main():
                     defaultTreasuryId:treasury.id,capacity:10,currency:'EGP',priceSingle:50000,requirementsConfigured:'1'
                 });
                 UmrahCore_Ops.setProgramStatus(program.id,'open');
-                const booking = UmrahCore_Ops.createBooking({
-                    customerId:customer.id,programId:program.id,date,adults:1,primaryRoomType:'single',status:'confirmed'
-                });
+                UI.openPage('umrah-bookings');
+                document.querySelector('#pages [data-umrah-form-call="booking"]:not([data-umrah-form-id])').click();
+                const bookingForm = document.querySelector('#modalForm');
+                check(!bookingForm.querySelector('details.form-section').open,'optional booking fields folded');
+                for (const [name,id] of [['customerId',customer.id],['programId',program.id]]) {
+                    const picker = bookingForm.querySelector(`[name="${name}"]`).closest('.smart-picker');
+                    const input = picker.querySelector('.picker-input');
+                    input.focus();
+                    picker.querySelector(`[data-value="${id}"]`).click();
+                }
+                bookingForm.querySelector('[name="status"]').value='confirmed';
+                bookingForm.querySelector('[name="primaryRoomType"]').value='single';
+                bookingForm.querySelector('[name="travelerNames"]').value='أحمد المسافر';
+                await bookingForm.onsubmit({target:bookingForm,preventDefault(){}});
+                const booking = DB.data.umrahBookings.find(b=>b.programId===program.id);
+                check(booking&&DB.data.umrahTravelers.some(t=>t.bookingId===booking.id&&t.nameAr==='أحمد المسافر'),'booking saved with traveler name through single form');
                 const sale = DB.data.invoices.find(i=>i.id===booking.hostInvoiceId);
                 check(sale&&Invoices.total(sale)===50000,'booking posted one 50,000 sales invoice');
                 const receipt = Transactions.addReceipt({date,partyType:'customer',partyId:customer.id,
@@ -69,6 +82,15 @@ async def main():
                 check(Commercial.programProfit(program.id).profit===15000,'posted program profit 15,000');
                 const comparison = CommercialPages.programProfitability();
                 check(comparison.includes(program.name)&&comparison.includes('ربح متوقع')&&comparison.includes('ربح محقق'),'program comparison shows forecast and posted profit');
+                const agent = Transactions.addAgent({name:'مندوب اختبار العمرة'});
+                const commission = {id:iid(),no:'COMM-QA',sourceType:'umrah-booking',sourceId:booking.id,
+                    agentId:agent.id,amount:1000,currency:'EGP',status:'pending',date};
+                DB.data.commissions.push(commission);
+                Transactions.approveCommission(commission.id);
+                const commissionReport = CommercialPages.programProfitability();
+                check(commissionReport.includes(money(14000,'EGP'))&&commissionReport.includes(money(1000,'EGP')),'program report includes posted commission once');
+                Accounting.reverse('commission',commission.id,'عكس عمولة الاختبار');
+                check(CommercialPages.programProfitability().includes(money(15000,'EGP')),'reversed commission no longer reduces program profit');
                 check(Accounting.treasuryBalance(treasury.id)===120000,'cash from receipt and payment');
                 Transactions.voidReceipt(receipt.id,'عكس سند الاختبار');
                 check(Invoices.remaining(sale)===50000,'reversing receipt restores balance');

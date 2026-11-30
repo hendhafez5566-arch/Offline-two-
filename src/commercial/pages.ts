@@ -41,10 +41,31 @@ const CommercialPages:any={
    const remaining = N(metrics.get(invoice.id)?.remaining);
    if (remaining > 0) party[currency] = N(party[currency]) + remaining;
   }
+  const programByBooking = new Map(CommercialPageQueries.collection(deps,'umrahBookings').filter(branchOk).map(booking => [booking.id,S(booking.programId)]));
+  const programByCommission = new Map(CommercialPageQueries.collection(deps,'commissions')
+   .filter(commission => commission.sourceType === 'umrah-booking' && programByBooking.has(S(commission.sourceId)))
+   .map(commission => [commission.id,programByBooking.get(S(commission.sourceId))]));
+  const programCenters = new Map(CommercialPageQueries.collection(deps,'umrahPrograms').filter(branchOk).map(program => [program.id,program.costCenterId]));
+  const commissionLines = Accounting.lines().filter(line => branchOk(line) && line.accountId === '5300');
+  const commissionProgramByJournal = new Map(commissionLines.filter(line => line.refType === 'commission')
+   .map(line => [line.journalId,programByCommission.get(line.refId)]));
+  const commissions = new Map();
+  const unallocatedCommissions = new Map();
+  for (const line of commissionLines) {
+   const programId = line.refType === 'commission' ? commissionProgramByJournal.get(line.journalId)
+    : line.refType === 'reversal' ? commissionProgramByJournal.get(line.refId) : undefined;
+   if (!programId) continue;
+   const amount = N(line.baseDebit) - N(line.baseCredit);
+   commissions.set(programId,N(commissions.get(programId)) + amount);
+   if (line.costCenterId !== programCenters.get(S(programId))) {
+    unallocatedCommissions.set(programId,N(unallocatedCommissions.get(programId)) + amount);
+   }
+  }
   const balance = balances => Object.entries(balances || {}).map(([currency,amount]) => money(amount,currency)).join('<br>') || '—';
   const rows = CommercialPageQueries.collection(deps,'umrahPrograms').filter(branchOk).map(program => {
    const actual = program.costCenterId ? Commercial.programProfit(program.id) : null;
    const due = invoicesByProgram.get(program.id);
+   const extraCommission = N(unallocatedCommissions.get(program.id));
    let expected = '—';
    if (live(program)) {
     try {
@@ -59,14 +80,14 @@ const CommercialPages:any={
    return `<tr><td><b>${esc(program.name)}</b><br>${esc(program.no||'')}</td>
    <td>${actual ? money(actual.sales,base) : '—'}</td>
    <td>${actual ? money(actual.collected,base) : '—'}</td><td>${balance(due?.customer)}</td>
-   <td>${actual ? money(actual.expenses,base) : '—'}</td><td>${balance(due?.supplier)}</td>
+   <td>${actual ? money(actual.expenses+extraCommission,base) : '—'}</td><td>${money(N(commissions.get(program.id)),base)}</td><td>${balance(due?.supplier)}</td>
    <td>${actual ? money(actual.committed,base) : '—'}</td><td>${expected}</td>
-   <td>${actual ? money(actual.profit,base) : '—'}</td></tr>`;
+   <td>${actual ? money(actual.profit-extraCommission,base) : '—'}</td></tr>`;
   });
-  const headers = ['البرنامج','إيراد مرحّل','تحصيل مخصص','متبقي العملاء','تكلفة مرحّلة','مستحق الموردين','أوامر شراء غير مفوترة','ربح متوقع','ربح محقق'];
+  const headers = ['البرنامج','إيراد مرحّل','تحصيل مخصص','متبقي العملاء','تكلفة مرحّلة','منها عمولة','مستحق الموردين','أوامر شراء غير مفوترة','ربح متوقع','ربح محقق'];
   return Print.wrap('مقارنة برامج الحج والعمرة',
-   '<div class="print-meta">الأرصدة بعملة الفاتورة. الربح المتوقع عند اكتمال السعة بسعر الفئة المرجعية. الربح المحقق من القيود المرحلة على مركز تكلفة البرنامج.</div>',
-   `<table class="print-table"><thead><tr>${headers.map(label => `<th>${label}</th>`).join('')}</tr></thead><tbody>${rows.join('')||'<tr><td colspan="9">لا توجد برامج</td></tr>'}</tbody></table>`);
+   '<div class="print-meta">الأرصدة بعملة الفاتورة. الربح المتوقع عند اكتمال السعة بسعر الفئة المرجعية. الربح المحقق من قيود مركز تكلفة البرنامج وعمولات الحجوزات المرتبطة به.</div>',
+   `<table class="print-table"><thead><tr>${headers.map(label => `<th>${label}</th>`).join('')}</tr></thead><tbody>${rows.join('')||'<tr><td colspan="10">لا توجد برامج</td></tr>'}</tbody></table>`);
  }
 };
 Object.assign(Pages,{owner:CommercialPages.owner,branches:CommercialPages.branches,sessions:CommercialPages.sessions,dataexchange:CommercialPages.dataexchange,support:CommercialPages.support});
