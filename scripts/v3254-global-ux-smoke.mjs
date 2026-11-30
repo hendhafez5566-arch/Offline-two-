@@ -14,6 +14,7 @@ assert(ui.includes("ontoggle=\"UI.workspaceAccordionToggle(this)\""),'Workspace 
 assert(!ui.includes('<b>${g.items.length}</b>'),'Umrah group numeric counters still appear beside group labels');
 assert(!ui.includes('<summary>${esc(g.name)}<span>${g.items.length}</span></summary>'),'Generic group numeric counters still appear beside group labels');
 assert(css.includes('.workspace-nav-chevron')&&css.includes('.workspace-accordion details[open]'),'Sidebar open/close affordance is missing');
-assert(umrah.includes('data-umrah-program-wizard-start="1">+ برنامج جديد</button>')&&delegated.includes('[data-umrah-program-wizard-start]')&&delegated.includes('UmrahCore_ProgramWizard.start()'),'Programs list still opens the direct create form instead of the guided wizard');
-assert(!umrah.includes('onclick="UmrahCore_Forms.program()">+ برنامج جديد</button>'),'Direct new-program form entry still exists');
+assert(umrah.includes('data-umrah-form-call="program">+ برنامج جديد</button>')&&delegated.includes("case 'program':UmrahCore_Forms.program(id||'')"),'Programs list opens the single program form');
+assert(umrah.includes('data-umrah-program-wizard-start="1">إعداد برنامج بالتعاقدات')&&delegated.includes('UmrahCore_ProgramWizard.start()'),'Guided creation remains available for contracted programs');
+assert(!umrah.includes('onclick="UmrahCore_Forms.program()">+ برنامج جديد</button>'),'Program creation must use delegated actions');
 console.log(JSON.stringify({ok:true,mobileNext:true,accordion:true,noGroupCounters:true,guidedProgramCreate:true},null,2));

@@ -72,7 +72,7 @@ jobs:
         run: npm run build
       - name: Sync Android offline assets for browser release checks
         run: npx cap copy android
-      - name: Six-workspace UX, quotation/PO forms, role and mobile acceptance
+      - name: Five-section UX, quotation/PO forms, role and mobile acceptance
         run: python scripts/erp-ux-browser-acceptance.py
       - name: Golden print output (invoices, vouchers, statements must stay byte-identical)
         run: npm run test:golden

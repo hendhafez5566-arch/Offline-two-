@@ -74,13 +74,20 @@ const SuiteWorkspaceNav = {
 // Simplified product scope: keep historic routes, records and accounting engines intact.
 // Hiding a module is a presentation decision, never a data-deletion migration.
 const HiddenCorePages = new Set([
- 'crm','budgets','loans','assets','cheques','branches','market-readiness','quick-guide',
+ 'crm','branches','market-readiness','quick-guide',
  'owner','workcenter','umrah-hajj-services','umrah-tripops','umrah-incidents',
+ 'umrah-dashboard','umrah-program-new','umrah-booking-new','umrah-seasons','umrah-costing',
+ 'umrah-visas','umrah-hotels','umrah-flights','umrah-transport','umrah-trip-ready',
+ 'umrah-control','umrah-settings','umrah-documents',
  'umrah-program-workspace','umrah-booking-resume'
 ]);
-for (const [workspace, items] of Object.entries(SuiteWorkspaceNav)) {
- SuiteWorkspaceNav[workspace] = items.filter(item => !HiddenCorePages.has(item[0]));
-}
+// Keep metadata for legacy routes even when the daily navigation omits them.
+const DailyWorkspaceLayout = [
+ { id:'sales', name:'العملاء والمبيعات', sources:['sales'] },
+ { id:'umrah', name:'السياحة والعمرة', sources:['umrah','tourism'] },
+ { id:'finance', name:'الحسابات والتقارير', sources:['finance','procurement'] },
+ { id:'admin', name:'الإدارة والإعدادات', sources:['admin'] }
+];
 
 const PageTheme:Record<string,string[]>={};
 for(const p of [...Nav.flatMap(g=>g[1]),...Object.values(SuiteWorkspaceNav).flat()].map(x=>x[0]))PageTheme[p]=['#087f82','#e8f4f4'];
@@ -135,4 +142,4 @@ const SearchSelect={
  enhanceDocument(root=document){if(!root?.querySelectorAll)return;const doc=root.ownerDocument||globalThis.document||root;this.styles(doc);this.bindDocument(doc);NumericUX.enhanceDocument(root);root.querySelectorAll('select').forEach(s=>s.dataset.searchSelectReady==='1'?this.sync(s):this.enhance(s))}
 };
 __set_SearchSelect(SearchSelect);
-export { Nav, NumericUX, PageGroup, PageTheme, RecentEntities, SearchSelect, SuiteWorkspaceNav, HiddenCorePages, adminNav };
+export { DailyWorkspaceLayout, Nav, NumericUX, PageGroup, PageTheme, RecentEntities, SearchSelect, SuiteWorkspaceNav, HiddenCorePages, adminNav };
