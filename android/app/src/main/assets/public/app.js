@@ -1156,6 +1156,7 @@
   var VoucherRules = {
     paymentMeta(o) {
       const m = o.paymentMethod || "cash", ref = BusinessValues.text(o.referenceNo).trim(), bank = BusinessValues.text(o.bankName).trim(), valueDate = o.valueDate || "";
+      if (!["cash", "bank", "card", "wallet", "cheque"].includes(m)) throw new Error("طريقة الدفع غير معروفة");
       if (m === "bank" && !ref)
         throw new Error("رقم التحويل البنكي مطلوب");
       if (m === "card" && !ref)
@@ -1176,6 +1177,12 @@
         bankName: bank,
         valueDate
       };
+    },
+    assertUniqueReference(existing, meta, input, type, id, date) {
+      if (!meta.referenceNo || meta.paymentMethod === "cash") return;
+      const normalized = /* @__PURE__ */ __name((value) => BusinessValues.text(value).trim().toLowerCase(), "normalized");
+      const same = existing.find((v) => v.status === "posted" && v.paymentMethod === meta.paymentMethod && normalized(v.referenceNo) === normalized(meta.referenceNo) && (meta.paymentMethod === "cheque" ? normalized(v.bankName) === normalized(meta.bankName) : v.treasuryId === (input.treasuryId || "")) && v.partyType === type && v.partyId === id && v.date === date);
+      if (same) throw new Error(`رقم العملية ${meta.referenceNo} مسجل بالفعل في السند ${same.no || ""}؛ راجع السند بدل تسجيل حركة مالية مكررة`);
     },
     validateReceipt(amount, type, id, input) {
       const partyNeeded = ["customer", "agent", "supplierAdvance"].includes(type);
@@ -1478,6 +1485,7 @@
       return d.transactions.atomic("addReceipt", () => {
         const amt = BusinessValues.number(o.amount), ptype = o.partyType || "customer", pid = o.partyId || "", date = o.date || d.clock.today(), cur = o.currency || d.repository.baseCurrency(), meta = VoucherRules.paymentMeta(o);
         VoucherRules.validateReceipt(amt, ptype, pid, o);
+        VoucherRules.assertUniqueReference(d.repository.receipts, meta, o, ptype, pid, date);
         let t = null;
         if (meta.paymentMethod !== "cheque") {
           t = BusinessValues.find(d.repository.treasuries, o.treasuryId);
@@ -1487,7 +1495,7 @@
         const requestedDraft = ["customer", "agent"].includes(ptype) && o.invoiceId ? d.pendingDraftInvoice("customer", ptype, pid, cur, o.invoiceId) : null, allocRes = ["customer", "agent"].includes(ptype) ? o.asAdvance ? {
           allocations: [],
           leftBase: d.money.toBase(amt, cur, date)
-        } : d.invoices.allocate("customer", pid, cur, amt, date, requestedDraft ? "" : o.invoiceId) : {
+        } : d.invoices.allocate("customer", pid, cur, amt, date, requestedDraft ? "" : o.invoiceId, ptype) : {
           allocations: [],
           leftBase: d.money.toBase(amt, cur, date)
         }, allocations = allocRes.allocations, pendingDraft = requestedDraft || (["customer", "agent"].includes(ptype) && !o.invoiceId && allocRes.leftBase > 0.01 ? d.pendingDraftInvoice("customer", ptype, pid, cur) : null), r = {
@@ -1554,6 +1562,7 @@
       return d.transactions.atomic("addPayment", () => {
         const amt = BusinessValues.number(o.amount), ptype = o.partyType || "supplier", pid = o.partyId || "", date = o.date || d.clock.today(), cur = o.currency || d.repository.baseCurrency(), meta = VoucherRules.paymentMeta(o);
         VoucherRules.validatePayment(amt, ptype, pid, o);
+        VoucherRules.assertUniqueReference(d.repository.payments, meta, o, ptype, pid, date);
         const cashBase = d.money.toBase(amt, cur, date);
         if (ApprovalRules.needsPaymentApproval(ignoreApproval, () => d.repository.approvalPayments(), () => d.actor(), () => cashBase)) {
           const ap = d.approval.create("payment", {
@@ -1573,7 +1582,7 @@
           const tAmt = cashBase / d.money.rate(t.currency, date);
           d.accounting.validateTreasury(t.id, tAmt);
         }
-        const forceAdvance = ptype === "supplier" && o.forceSupplierAdvance === true, requestedDraft = !forceAdvance && ptype === "supplier" && o.invoiceId ? d.pendingDraftInvoice("supplier", "supplier", pid, cur, o.invoiceId) : null, allocRes = ptype === "supplier" && !forceAdvance ? d.invoices.allocate("supplier", pid, cur, amt, date, requestedDraft ? "" : o.invoiceId) : {
+        const forceAdvance = ptype === "supplier" && o.forceSupplierAdvance === true, requestedDraft = !forceAdvance && ptype === "supplier" && o.invoiceId ? d.pendingDraftInvoice("supplier", "supplier", pid, cur, o.invoiceId) : null, allocRes = ptype === "supplier" && !forceAdvance ? d.invoices.allocate("supplier", pid, cur, amt, date, requestedDraft ? "" : o.invoiceId, "supplier") : {
           allocations: [],
           leftBase: cashBase
         }, allocations = allocRes.allocations, pendingDraft = !forceAdvance && (requestedDraft || (ptype === "supplier" && !o.invoiceId && allocRes.leftBase > 0.01 ? d.pendingDraftInvoice("supplier", "supplier", pid, cur) : null)), p = {
@@ -2372,6 +2381,7 @@
         createdAt: deps.clock.now(),
         createdBy: deps.actor()?.id || ""
       };
+      ManualJournalRules.protectAutomaticAccounts(x.lines, deps.accounting.isProtectedAccount);
       ManualJournalRules.created(x);
       deps.repository.manualJournalDrafts.unshift(x);
       deps.persistence.log("create", "manualJournalDraft", x.id, x.no);
@@ -2379,7 +2389,9 @@
     },
     updateDraft(deps, id, o) {
       const x = BusinessValues.find(deps.repository.manualJournalDrafts, id);
+      if (!x) throw new Error("المسودة غير موجودة");
       ManualJournalRules.editable(x);
+      ManualJournalRules.protectAutomaticAccounts(o.lines || x.lines, deps.accounting.isProtectedAccount);
       Object.assign(x, {
         date: o.date || x.date,
         memo: BusinessValues.text(o.memo || x.memo).trim(),
@@ -2390,7 +2402,9 @@
     },
     postDraft(deps, id) {
       const x = BusinessValues.find(deps.repository.manualJournalDrafts, id);
+      if (!x) throw new Error("مسودة القيد غير متاحة");
       ManualJournalRules.postable(x);
+      ManualJournalRules.protectAutomaticAccounts(x.lines, deps.accounting.isProtectedAccount);
       const j = deps.accounting.post({
         date: x.date,
         memo: x.memo,
@@ -2412,6 +2426,7 @@
     reverse(deps, id, reason) {
       const x = BusinessValues.find(deps.repository.manualJournalDrafts, id);
       ManualJournalRules.reversible(x);
+      if (!BusinessValues.text(reason).trim()) throw new Error("سبب عكس قيد اليومية مطلوب");
       deps.accounting.reverse("manual", x.id, reason);
       x.status = "void";
       x.voidReason = reason;
@@ -2428,6 +2443,7 @@
         active: true,
         createdAt: deps.clock.now()
       };
+      ManualJournalRules.protectAutomaticAccounts(r.lines, deps.accounting.isProtectedAccount);
       ManualJournalRules.recurringCreated(r);
       deps.repository.recurringJournals.unshift(r);
       return r;
@@ -2473,7 +2489,15 @@
         const amt = BusinessValues.number(o.amount), date = o.date || d.clock.today();
         if (amt <= 0)
           throw new Error("المبلغ غير صحيح");
-        d.accounting.validateTreasury(from.id, amt);
+        const explicitReceived = o.received != null && BusinessValues.text(o.received).trim() !== "";
+        const suppliedReceived = explicitReceived ? Number(o.received) : 0;
+        if (explicitReceived && (!Number.isFinite(suppliedReceived) || suppliedReceived <= 0))
+          throw new Error("قيمة التحويل المستلمة غير صحيحة");
+        if (from.currency === to.currency && explicitReceived && Math.abs(suppliedReceived - amt) > 0.01)
+          throw new Error("لا يمكن اختلاف المبلغ المستلم عند التحويل بين خزنتين بنفس العملة");
+        d.accounting.validateTreasury(from.id, amt, date);
+        const received = from.currency === to.currency ? amt : d.money.round(explicitReceived ? suppliedReceived : d.money.convert(amt, from.currency, to.currency, date), to.currency);
+        if (!(received > 0)) throw new Error("المبلغ المستلم لا يمكن أن يكون صفرًا");
         const tr = {
           id: d.clock.id(),
           no: d.clock.next("transfer", date),
@@ -2482,7 +2506,7 @@
           to: to.id,
           amount: amt,
           sourceCurrency: from.currency,
-          received: from.currency === to.currency ? amt : d.money.round(BusinessValues.number(o.received) || d.money.convert(amt, from.currency, to.currency, date), to.currency),
+          received,
           targetCurrency: to.currency,
           note: o.note || "",
           status: "posted"
@@ -3003,6 +3027,10 @@
 
   // src/accounting/manual-journal-rules.ts
   var ManualJournalRules2 = {
+    protectAutomaticAccounts(lines, isProtected) {
+      for (const line of lines || []) if (line.accountId && (line.treasuryId || isProtected(line.accountId)))
+        throw new Error("حساب العميل/المورد/المندوب أو الخزنة محجوز للمستندات النظامية؛ استخدم فاتورة أو سند قبض/صرف أو تسوية متخصصة بدل قيد يومية يدوي");
+    },
     created(record) {
       if (!record.memo)
         throw new Error("بيان القيد مطلوب");
@@ -3730,14 +3758,14 @@
   var Seed = {
     meta: { version: APP.version, schema: APP.schema, createdAt: now(), updatedAt: now(), lastBackupAt: "", migratedFrom: "", serviceTypesInitialized: true, release: "v32.2 • Hajj & Umrah Autofill + Editable Contracts", setupComplete: false, fix20Applied: true, fix20Build: "2026-08-19", v20NineFixes: true, v21SmartContracts: true, v22UmrahRootSections: true },
     company: { name: "اسم الشركة", taxNo: "", commercialNo: "", phone: "", whatsapp: "", email: "", website: "", address: "", logo: "", country: "EG", city: "", companyId: "" },
-    settings: { baseCurrency: "EGP", preventNegativeTreasury: true, passwordMin: 8, printAmountWords: true, printSignatures: true, printFooter: "مع تحيات شركتكم", appearance: "light", accentColor: "#087f82", animations: true, fontScale: 1, fontFamily: "default", activityRetentionDays: 90, activityViewDays: 30, expenseCategories: ["إيجار ومقر", "تسويق وإعلان", "تشغيل برامج", "اتصالات وإنترنت", "رواتب وأجور", "نقل وانتقالات", "رسوم حكومية", "صيانة", "ضيافة", "مصروفات بنكية", "أخرى"], prefixes: deep(PrefixDefaults), fiscalYearStartMonth: 1, approvalPayments: true, allowSelfApproval: false, printPaper: "A4", printOrientation: "portrait", signatureLabels: ["المحاسب", "المراجع", "الاعتماد"], loginTagline: "السياحة • المحاسبة • العملاء • الحج والعمرة", loginHeadline: "إدارة شركة السياحة بالكامل من منصة واحدة.", loginDescription: "الحجوزات والخدمات والحج والعمرة والعملاء والموردون والحسابات والتقارير تعمل في دورة تشغيلية ومالية موحّدة.", loginButton: "دخول إلى النظام", sidebarSubtitle: "نظام السياحة والحج والعمرة", sidebarEdition: "من تطوير Elhafez Technology", productName: "Elhafez", productEdition: "نظام السياحة والحج والعمرة", sidebarMode: "fixed", whatsappCountryCode: "20", workspaces: [
-      { id: "umrah", name: "الحج والعمرة", description: "تخطيط البرامج وبيع الحجوزات وتجهيز الأفواج ومتابعة الجاهزية.", icon: "programs", color: "#315f85", active: true, pages: ["umrah-dashboard", "umrah-program-new", "umrah-booking-new", "umrah-booking-resume", "umrah-seasons", "umrah-programs", "umrah-program-workspace", "umrah-costing", "umrah-bookings", "umrah-travelers", "umrah-visas", "umrah-hotels", "umrah-flights", "umrah-transport", "umrah-hajj-services", "umrah-trip-ready", "umrah-control", "umrah-tripops", "umrah-incidents", "umrah-documents", "umrah-settings"] },
-      { id: "sales", name: "العملاء وإدارة العلاقات", description: "العملاء المحتملون والعملاء والمندوبون وعروض الأسعار قبل الدورة المالية.", icon: "customers", color: "#08785b", active: true, pages: ["crm", "customers", "agents", "quotations"] },
+    settings: { baseCurrency: "EGP", preventNegativeTreasury: true, passwordMin: 8, printAmountWords: true, printSignatures: true, printFooter: "مع تحيات شركتكم", appearance: "light", accentColor: "#087f82", animations: true, fontScale: 1, fontFamily: "default", activityRetentionDays: 90, activityViewDays: 30, expenseCategories: ["إيجار ومقر", "تسويق وإعلان", "تشغيل برامج", "اتصالات وإنترنت", "رواتب وأجور", "نقل وانتقالات", "رسوم حكومية", "صيانة", "ضيافة", "مصروفات بنكية", "أخرى"], prefixes: deep(PrefixDefaults), fiscalYearStartMonth: 1, approvalPayments: true, allowSelfApproval: false, printPaper: "A4", printOrientation: "portrait", signatureLabels: ["المحاسب", "المراجع", "الاعتماد"], loginTagline: "السياحة • العمرة • المحاسبة • العملاء والمندوبون", loginHeadline: "إدارة شركة السياحة بالكامل من منصة واحدة.", loginDescription: "الحجوزات والخدمات والعمرة والعملاء والمندوبون والموردون والحسابات تعمل في دورة تشغيلية ومالية موحّدة.", loginButton: "دخول إلى النظام", sidebarSubtitle: "نظام المحاسبة والعمرة والسياحة", sidebarEdition: "من تطوير Elhafez Technology", productName: "Elhafez", productEdition: "نظام المحاسبة والعمرة والسياحة", sidebarMode: "fixed", whatsappCountryCode: "20", workspaces: [
+      { id: "umrah", name: "العمرة", description: "البرامج والحجوزات والمسافرون والتكاليف وجاهزية الأفواج.", icon: "programs", color: "#315f85", active: true, pages: ["umrah-dashboard", "umrah-program-new", "umrah-booking-new", "umrah-seasons", "umrah-programs", "umrah-costing", "umrah-bookings", "umrah-travelers", "umrah-visas", "umrah-hotels", "umrah-flights", "umrah-transport", "umrah-trip-ready", "umrah-control", "umrah-documents", "umrah-settings"] },
+      { id: "sales", name: "العملاء والمندوبون", description: "العملاء والمندوبون والعمولات وكشوف الحساب وعروض الأسعار المبسطة.", icon: "customers", color: "#08785b", active: true, pages: ["customers", "agents", "quotations"] },
       { id: "tourism", name: "السياحة والخدمات", description: "تشغيل خدمات التأشيرات والطيران والفنادق والنقل والرحلات.", icon: "services", color: "#2c78c7", active: true, pages: ["services"] },
       { id: "procurement", name: "المشتريات والمخزون", description: "التعاقدات والسعات المشتركة والموردون وأوامر الشراء والالتزامات.", icon: "suppliers", color: "#b75b2a", active: true, pages: ["umrah-contracts", "umrah-procurement", "suppliers", "purchaseorders"] },
-      { id: "finance", name: "المالية والمحاسبة", description: "الفواتير والتحصيل والسداد والخزن والقيود والحسابات والعملات والفترات المالية.", icon: "accounts", color: "#176b57", active: true, pages: ["invoices", "receipts", "payments", "expenses", "settlements", "accruals", "assets", "loans", "budgets", "cheques", "treasury", "journal", "accounts", "trial", "costcenters", "currencies", "taxes", "periods"] },
-      { id: "control", name: "الإدارة والرقابة", description: "لوحة الإدارة والتقارير والاعتمادات والرقابة وسجل النشاط.", icon: "reports", color: "#355c8a", active: true, pages: ["workcenter", "owner", "reports", "approvals", "audit", "activity"] },
-      { id: "admin", name: "إدارة النظام", description: "المستخدمون والفروع والمستندات والجلسات والدعم وإعدادات الشركة.", icon: "settings", color: "#52647a", active: true, pages: ["backup-center", "period-archiving", "market-readiness", "quick-guide", "users", "branches", "documents", "sessions", "dataexchange", "support", "settings"] }
+      { id: "finance", name: "المحاسبة والتقارير", description: "الفواتير والتحصيل والسداد والقيود وكشوف الحساب والتقارير المالية.", icon: "accounts", color: "#176b57", active: true, pages: ["invoices", "receipts", "payments", "expenses", "settlements", "accruals", "treasury", "journal", "accounts", "trial", "costcenters", "currencies", "taxes", "periods", "reports", "approvals", "audit"] },
+      { id: "control", name: "الإدارة والرقابة", description: "وحدات رقابية تاريخية؛ عرضها مدمج الآن ضمن الرئيسية والمحاسبة.", icon: "reports", color: "#355c8a", active: false, pages: ["workcenter", "owner", "reports", "approvals", "audit", "activity"] },
+      { id: "admin", name: "إدارة النظام", description: "المستخدمون والصلاحيات والنسخ الاحتياطي والمستندات والإعدادات.", icon: "settings", color: "#52647a", active: true, pages: ["backup-center", "period-archiving", "market-readiness", "quick-guide", "users", "documents", "sessions", "dataexchange", "support", "activity", "settings"] }
     ] },
     license: { mode: "offline", status: "active", edition: "professional", expiresAt: "", clientName: "", maxUsers: 20, companyId: "OFFLINE-LOCAL", activationKey: "", modules: ["accounting", "tourism", "umrah", "crm", "branches", "reports", "whatsapp", "imports"], maxBranches: 5, source: "local-offline" },
     branches: [],
@@ -3909,7 +3937,7 @@
     },
     canViewCosts() {
       const u = this.currentUser();
-      return !!u && (u.role === "admin" || u.permissions?.all === true || u.viewCosts !== false);
+      return !!u && (u.role === "admin" || u.permissions?.all === true || (["manager", "accountant", "cashier", "auditor"].includes(String(u.role)) ? u.viewCosts !== false : u.viewCosts === true));
     },
     requireCosts() {
       if (!this.canViewCosts()) throw new Error("غير مسموح مشاهدة التكلفة والربحية");
@@ -4010,7 +4038,7 @@
         const account = Accounting.account(expenseAccountId);
         if (!account || account.type !== "expense" || account.posting === false) throw new Error("حساب رسوم الإلغاء غير صالح");
         const x = { id: iid(), no: Numbering.next("supplierSettlement", date), date, type: "cancellation-fee", supplierId: supplier.id, programId: o.programId || "", costCenterId: o.costCenterId || AccountingProgram(o.programId)?.costCenterId || "", amount, currency, expenseAccountId, reason: S(o.reason || "رسوم إلغاء مورد").trim(), status: "posted", createdAt: now() };
-        Object.assign(x, { advanceConsumptions: Transactions.consumeAdvanceSources("supplier", "supplier", supplier.id, currency, amount, o.sourceVoucherId || "") });
+        Object.assign(x, { advanceConsumptions: Transactions.consumeAdvanceSources("supplier", "supplier", supplier.id, currency, amount, o.sourceVoucherId || "", date) });
         Accounting.postWithFx({ date, memo: `${x.reason} — ${supplier.name}`, refType: "supplier-settlement", refId: x.id, costCenterId: x.costCenterId, lines: [{ accountId: expenseAccountId, debit: amount, currency, costCenterId: x.costCenterId }, { accountId: "1400", credit: amount, currency, rate: Accounting.positionRate("1400", "supplier", supplier.id, currency, date), partyType: "supplier", partyId: supplier.id }] });
         DB.data.supplierSettlements.unshift(x);
         DB.data.documents.unshift({ id: iid(), no: x.no, date, type: "supplierSettlement", refId: x.id, refNo: x.no, title: `تسوية مورد ${x.no}`, status: "posted" });
@@ -4026,7 +4054,8 @@
         const ptype = inv.partyType || "customer", currency = inv.currency, date = o.date || today(), accountId = ptype === "agent" ? "1210" : "1200", advanceId = ptype === "agent" ? "2410" : "2400";
         const available = N(Accounting.customerAdvance(ptype, inv.partyId)[currency]), amount = Money.round(N(o.amount), currency);
         if (!(amount > 0) || amount > available + EPS || amount > Invoices.remaining(inv) + EPS) throw new Error("المبلغ يتجاوز المقدم المتاح أو المتبقي على الفاتورة");
-        const sources = Transactions.consumeAdvanceSources("customer", ptype, inv.partyId, currency, amount);
+        if (date < inv.date) throw new Error("لا يمكن تطبيق مقدم على فاتورة قبل تاريخ إصدارها");
+        const sources = Transactions.consumeAdvanceSources("customer", ptype, inv.partyId, currency, amount, "", date);
         if (sources.reduce((s, a) => s + a.amount, 0) + EPS < amount) throw new Error("المقدم غير مدعوم بسندات متاحة للتسوية");
         const x = { id: iid(), no: Numbering.next("customerSettlement", date), date, type: "advance-apply", customerId: inv.partyId, partyType: ptype, amount, currency, reason: S(o.reason || "تطبيق مقدم على فاتورة"), status: "posted", invoiceAllocations: [{ invoiceId: inv.id, invoiceAmount: amount }], advanceConsumptions: sources, createdAt: now() };
         Accounting.postWithFx({ date, memo: x.reason + " — " + inv.no, refType: "customer-settlement", refId: x.id, lines: [{ accountId: advanceId, debit: amount, currency, rate: Accounting.positionRate(advanceId, ptype, inv.partyId, currency, date), partyType: ptype, partyId: inv.partyId }, { accountId, credit: amount, currency, rate: Accounting.positionRate(accountId, ptype, inv.partyId, currency, date), partyType: ptype, partyId: inv.partyId }] });
@@ -4043,8 +4072,12 @@
         if (!customer) throw new Error("العميل غير موجود");
         if (amount <= 0) throw new Error("قيمة الشطب غير صحيحة");
         if (available + EPS < amount) throw new Error(`رصيد العميل المستحق ${money(Math.max(0, available), currency)} فقط`);
+        const account = Accounting.account(expenseAccountId);
+        if (!account || account.type !== "expense" || account.posting === false || account.active === false) throw new Error("شطب الديون يتطلب حساب مصروف نشط وقابل للترحيل");
         const x = { id: iid(), no: Numbering.next("customerSettlement", date), date, invoiceAllocations: [], type: "write-off", customerId: customer.id, programId: o.programId || "", costCenterId: o.costCenterId || AccountingProgram(o.programId)?.costCenterId || "", amount, currency, expenseAccountId, reason: S(o.reason || "شطب رصيد عميل").trim(), status: "posted", createdAt: now() };
-        x.invoiceAllocations = Invoices.allocate("customer", customer.id, currency, amount, date, o.invoiceId || "").allocations;
+        const allocation = Invoices.allocate("customer", customer.id, currency, amount, date, o.invoiceId || "", "customer", currency);
+        if (allocation.leftBase > 0.01 || Math.abs(allocation.allocations.reduce((sum, a) => sum + N(a.invoiceAmount), 0) - amount) > 0.01) throw new Error("الشطب يجب أن يغطي فاتورة أو فواتير مفتوحة بنفس العملة وبكامل المبلغ؛ راجع التاريخ والتخصيص");
+        x.invoiceAllocations = allocation.allocations;
         Accounting.postWithFx({ date, memo: `${x.reason} — ${customer.name}`, refType: "customer-settlement", refId: x.id, costCenterId: x.costCenterId, lines: [{ accountId: expenseAccountId, debit: amount, currency, costCenterId: x.costCenterId }, { accountId: "1200", credit: amount, currency, rate: Accounting.positionRate("1200", "customer", customer.id, currency, date), partyType: "customer", partyId: customer.id }] });
         DB.data.customerSettlements.unshift(x);
         for (const a of x.invoiceAllocations || []) Invoices.refresh(byId(DB.data.invoices, a.invoiceId));
@@ -4059,8 +4092,10 @@
         if (!customer) throw new Error("العميل غير موجود");
         if (amount <= 0) throw new Error("قيمة رسوم الإلغاء غير صحيحة");
         if (available + EPS < amount) throw new Error(`رصيد العميل المقدم ${money(Math.max(0, available), currency)} فقط`);
+        const revenue = Accounting.account(revenueAccountId);
+        if (!revenue || revenue.type !== "revenue" || revenue.posting === false || revenue.active === false) throw new Error("رسوم إلغاء العميل تتطلب حساب إيراد نشط وقابل للترحيل");
         const cc = o.costCenterId || AccountingProgram(o.programId)?.costCenterId || "", x = { id: iid(), no: Numbering.next("customerSettlement", date), date, type: "cancellation-fee", customerId: customer.id, programId: o.programId || "", costCenterId: cc, amount, currency, revenueAccountId, reason: S(o.reason || "رسوم إلغاء عميل").trim(), status: "posted", createdAt: now() };
-        Object.assign(x, { advanceConsumptions: Transactions.consumeAdvanceSources("customer", "customer", customer.id, currency, amount, o.sourceVoucherId || "") });
+        Object.assign(x, { advanceConsumptions: Transactions.consumeAdvanceSources("customer", "customer", customer.id, currency, amount, o.sourceVoucherId || "", date) });
         Accounting.postWithFx({ date, memo: `${x.reason} — ${customer.name}`, refType: "customer-settlement", refId: x.id, costCenterId: cc, lines: [{ accountId: "2400", debit: amount, currency, rate: Accounting.positionRate("2400", "customer", customer.id, currency, date), partyType: "customer", partyId: customer.id }, { accountId: revenueAccountId, credit: amount, currency, costCenterId: cc }] });
         DB.data.customerSettlements.unshift(x);
         DB.data.documents.unshift({ id: iid(), no: x.no, date, type: "customerSettlement", refId: x.id, refNo: x.no, title: `تسوية عميل ${x.no}`, status: "posted" });
@@ -6626,10 +6661,11 @@
       const aid = this.treasuryAccountId(id);
       return this.lines("", to).filter((l) => l.accountId === aid && !l.baseOnly).reduce((s, l) => s + l.debit - l.credit, 0);
     },
-    validateTreasury(id, amount) {
+    validateTreasury(id, amount, date = "") {
       const t = byId(DB2.data.treasuries, id);
       if (!t || t.active === false) throw new Error("الخزنة غير متاحة");
-      if (DB2.data.settings.preventNegativeTreasury && this.treasuryBalance(id) + EPS < N(amount)) throw new Error(`الرصيد غير كافٍ. المتاح ${money(this.treasuryBalance(id), t.currency)}`);
+      const available = this.treasuryBalance(id, date);
+      if (DB2.data.settings.preventNegativeTreasury && available + EPS < N(amount)) throw new Error(`الرصيد غير كافٍ${date ? " بتاريخ " + date : ""}. المتاح ${money(available, t.currency)}`);
     },
     postOpeningTreasury(t, amount, date = today()) {
       amount = N(amount);
@@ -7036,23 +7072,7 @@
       if ([...DB2.data.payments, ...DB2.data.receipts, ...DB2.data.customerSettlements || [], ...DB2.data.supplierSettlements || []].some((x) => live(x) && x.advanceConsumptions?.some((a) => a.voucherId === v.id))) throw new Error("اعكس رد/استهلاك هذا المقدم قبل عكس سنده");
       for (const a of v.allocations || []) if (DB2.data.invoiceAdjustments.some((x) => live(x) && x.invoiceId === a.invoiceId && N(x.advanceEffect) > 0)) throw new Error("اعكس الإشعار الذي نقل السداد إلى مقدم قبل عكس السند");
     },
-    allocations(id) {
-      let total = 0;
-      for (const r of DB2.data.receipts.filter(live)) for (const a of r.allocations || []) if (a.invoiceId === id) total += N(a.invoiceAmount);
-      for (const p of DB2.data.payments.filter(live)) for (const a of p.allocations || []) if (a.invoiceId === id) total += N(a.invoiceAmount);
-      for (const n of DB2.data.partyNettings || []) if (n.status === "posted") {
-        for (const a of n.invoiceAllocations || []) if (a.invoiceId === id) total += N(a.invoiceAmount);
-      }
-      total -= (DB2.data.invoiceAdjustments || []).filter((x) => live(x) && x.invoiceId === id).reduce((z, x) => z + N(x.advanceEffect), 0);
-      for (const x of DB2.data.customerSettlements || []) if (x.status === "posted") {
-        for (const a of x.invoiceAllocations || []) if (a.invoiceId === id) total += N(a.invoiceAmount);
-      }
-      return Math.max(0, total);
-    },
-    adjustmentEffect(id) {
-      return DB2.data.invoiceAdjustments.filter((x) => live(x) && x.invoiceId === id).reduce((s, x) => s + (x.effect || 0), 0);
-    },
-    listMetrics(items = DB2.data.invoices || []) {
+    allocationTotals() {
       const allocations = /* @__PURE__ */ new Map(), adjustments = /* @__PURE__ */ new Map(), add = /* @__PURE__ */ __name((m, id, v) => {
         if (!id || !v) return;
         m.set(id, N(m.get(id)) + N(v));
@@ -7065,6 +7085,16 @@
         add(adjustments, a.invoiceId, a.effect);
         add(allocations, a.invoiceId, -N(a.advanceEffect));
       }
+      return { allocations, adjustments };
+    },
+    allocations(id) {
+      return Math.max(0, N(this.allocationTotals().allocations.get(id)));
+    },
+    adjustmentEffect(id) {
+      return N(this.allocationTotals().adjustments.get(id));
+    },
+    listMetrics(items = DB2.data.invoices || []) {
+      const { allocations, adjustments } = this.allocationTotals();
       const out = /* @__PURE__ */ new Map();
       for (const inv of items) {
         if (!inv) continue;
@@ -7074,7 +7104,8 @@
       return out;
     },
     remaining(inv) {
-      return Money.round(Math.max(0, this.total(inv) + this.adjustmentEffect(inv.id) - this.allocations(inv.id)), inv.currency);
+      const { allocations, adjustments } = this.allocationTotals();
+      return Money.round(Math.max(0, this.total(inv) + N(adjustments.get(inv.id)) - Math.max(0, N(allocations.get(inv.id)))), inv.currency);
     },
     refresh(inv) {
       if (["void", "draft"].includes(inv.status)) {
@@ -7086,21 +7117,22 @@
       if (typeof Transactions !== "undefined") Transactions.syncServiceBillingByInvoice(inv);
       return inv.status;
     },
-    openFor(kind, partyId) {
-      const candidates = DB2.data.invoices.filter((x) => live(x) && x.status !== "draft" && x.kind === kind && x.partyId === partyId), metrics = this.listMetrics(candidates);
+    openFor(kind, partyId, partyType = "") {
+      const candidates = DB2.data.invoices.filter((x) => live(x) && x.status !== "draft" && x.kind === kind && x.partyId === partyId && (!partyType || (x.partyType || (kind === "supplier" ? "supplier" : "customer")) === partyType)), metrics = this.listMetrics(candidates);
       return candidates.filter((x) => metrics.get(x.id).remaining > EPS);
     },
-    allocate(kind, partyId, paymentCurrency, paymentAmount, date = today(), requestedInvoiceId = "") {
+    allocate(kind, partyId, paymentCurrency, paymentAmount, date = today(), requestedInvoiceId = "", partyType = "", restrictCurrency = "") {
       let candidates;
       if (requestedInvoiceId) {
         const inv = byId(DB2.data.invoices, requestedInvoiceId) || DB2.data.invoices.find((x) => x.no === requestedInvoiceId);
         if (!inv) throw new Error("الفاتورة المحددة غير موجودة");
         if (!live(inv) || inv.status === "draft") throw new Error("الفاتورة غير متاحة للسداد");
-        if (inv.kind !== kind || inv.partyId !== partyId) throw new Error("الفاتورة لا تخص الطرف المحدد");
+        if (inv.kind !== kind || inv.partyId !== partyId || partyType && (inv.partyType || (kind === "supplier" ? "supplier" : "customer")) !== partyType) throw new Error("الفاتورة لا تخص الطرف المحدد");
+        if (restrictCurrency && inv.currency !== restrictCurrency) throw new Error("عملة الفاتورة مختلفة عن عملة التسوية المطلوبة");
         if (inv.date > date) throw new Error("لا يمكن تسديد فاتورة قبل تاريخ إصدارها");
         if (this.remaining(inv) <= EPS) throw new Error("الفاتورة مسددة بالكامل");
         candidates = [inv];
-      } else candidates = this.openFor(kind, partyId).filter((i) => i.date <= date).sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.date.localeCompare(b.date) || S(a.createdAt || "").localeCompare(S(b.createdAt || "")) || S(a.no || "").localeCompare(S(b.no || "")));
+      } else candidates = this.openFor(kind, partyId, partyType).filter((i) => i.date <= date && (!restrictCurrency || i.currency === restrictCurrency)).sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.date.localeCompare(b.date) || S(a.createdAt || "").localeCompare(S(b.createdAt || "")) || S(a.no || "").localeCompare(S(b.no || "")));
       const payRate = Currency2.rate(paymentCurrency, date);
       if (!(payRate > 0)) throw new Error(`لا يوجد سعر صرف صالح للعملة ${paymentCurrency}`);
       let cashBaseLeft = Money.round(N(paymentAmount) * payRate, DB2.data.settings.baseCurrency), out = [];
@@ -7124,8 +7156,11 @@
       return DB2.atomic("adjustInvoice", () => {
         const inv = byId(DB2.data.invoices, invoiceId);
         if (!inv || inv.status === "draft" || !live(inv)) throw new Error("الفاتورة غير متاحة للتسوية");
-        const currentNet = Math.max(0, this.total(inv) + this.adjustmentEffect(inv.id)), amt = Money.round(N(amount) || this.remaining(inv), inv.currency), isCredit = type === "credit";
-        if (amt <= 0) throw new Error("القيمة غير صحيحة");
+        if (!["credit", "debit"].includes(type)) throw new Error("نوع الإشعار غير صحيح");
+        if (!S(reason).trim()) throw new Error("سبب الإشعار مطلوب");
+        if (date < inv.date) throw new Error("لا يمكن إصدار إشعار قبل تاريخ الفاتورة");
+        const currentNet = Math.max(0, this.total(inv) + this.adjustmentEffect(inv.id)), requested = amount == null || S(amount) === "" ? this.remaining(inv) : N(amount), amt = Money.round(requested, inv.currency), isCredit = type === "credit";
+        if (amt <= 0) throw new Error("قيمة الإشعار يجب أن تكون أكبر من صفر");
         if (isCredit && amt > currentNet + EPS) throw new Error("الإشعار الدائن لا يمكن أن يتجاوز صافي الفاتورة الحالي");
         const selected = lineId ? (inv.lines || []).find((l) => l.id === lineId) : null;
         if (lineId && !selected) throw new Error("البند المحدد غير موجود");
@@ -7180,6 +7215,7 @@
     },
     reverseAdjustment(id, reason) {
       return DB2.atomic("reverseAdjustment", () => {
+        if (!S(reason).trim()) throw new Error("سبب عكس الإشعار مطلوب");
         const x = byId(DB2.data.invoiceAdjustments, id);
         if (!x || !live(x)) throw new Error("الإشعار غير متاح للعكس");
         const inv = byId(DB2.data.invoices, x.invoiceId);
@@ -7192,6 +7228,7 @@
           if (v && (c.net - N(v.net) < -EPS || c.tax - N(v.tax) < -EPS)) throw new Error("عكس الإشعار يترك بندًا سالبًا؛ اعكس الإشعارات اللاحقة أولًا");
         }
         if (x.type === "debit" && this.allocations(inv.id) > prospective + 0.01) throw new Error("اعكس التحصيل/السداد المرتبط بالزيادة قبل عكس الإشعار");
+        if ([...DB2.data.receipts, ...DB2.data.payments, ...DB2.data.customerSettlements || [], ...DB2.data.supplierSettlements || []].some((v) => live(v) && v.advanceConsumptions?.some((a) => a.invoiceAdjustmentId === x.id))) throw new Error("اعكس رد/استهلاك المقدم المرتبط بهذا الإشعار قبل عكس الإشعار");
         if (N(x.advanceEffect) > EPS) {
           let available = 0;
           if (x.kind === "supplier") available = N(Accounting2.supplierAdvance(x.partyId)[x.currency]);
@@ -7938,8 +7975,10 @@
       }
       return created;
     },
-    consumeAdvanceSources(kind, ptype, pid, currency, amount, sourceId = "") {
-      const sources = (kind === "supplier" ? DB2.data.payments : DB2.data.receipts).filter((v) => live(v) && v.partyId === pid && v.partyType === ptype && v.currency === currency && (!sourceId || v.id === sourceId)).sort((a, b) => S(a.date).localeCompare(S(b.date)) || S(a.createdAt).localeCompare(S(b.createdAt))), out = [];
+    consumeAdvanceSources(kind, ptype, pid, currency, amount, sourceId = "", asOfDate = "") {
+      const available = kind === "supplier" ? N(Accounting2.supplierAdvance(pid, "", asOfDate)[currency]) : N(Accounting2.customerAdvance(ptype, pid, "", asOfDate)[currency]);
+      if (amount > available + 0.01) throw new Error("المقدم المتاح من قيود سابقة لا يكفي للتسوية في التاريخ المحدد");
+      const sources = (kind === "supplier" ? DB2.data.payments : DB2.data.receipts).filter((v) => live(v) && v.partyId === pid && v.partyType === ptype && v.currency === currency && (!sourceId || v.id === sourceId) && (!asOfDate || v.date <= asOfDate)).sort((a, b) => S(a.date).localeCompare(S(b.date)) || S(a.createdAt).localeCompare(S(b.createdAt))), out = [];
       let left = amount;
       for (const v of sources) {
         const use = Money.round(Math.min(left, this.voucherUnallocatedUnits(v)), currency);
@@ -7949,12 +7988,25 @@
         }
         if (left <= EPS) break;
       }
-      if (sourceId && left > EPS) throw new Error("المقدم المرتبط لا يكفي للرد");
+      if (left > 0.01 && sourceId) throw new Error("المقدم المرتبط بالسند المحدد لا يكفي للتسوية");
+      if (left > 0.01) {
+        const adjustments = (DB2.data.invoiceAdjustments || []).filter((a) => live(a) && a.kind === (kind === "supplier" ? "supplier" : "customer") && a.partyId === pid && (a.partyType || (a.kind === "supplier" ? "supplier" : "customer")) === ptype && a.currency === currency && N(a.advanceEffect) > EPS && (!asOfDate || a.date <= asOfDate)).sort((a, b) => S(a.date).localeCompare(S(b.date)) || S(a.id).localeCompare(S(b.id)));
+        for (const a of adjustments) {
+          const used = [...DB2.data.receipts, ...DB2.data.payments, ...DB2.data.customerSettlements || [], ...DB2.data.supplierSettlements || []].filter(live).flatMap((x) => x.advanceConsumptions || []).filter((x) => x.invoiceAdjustmentId === a.id).reduce((sum, x) => sum + N(x.amount), 0);
+          const use = Money.round(Math.min(left, Math.max(0, N(a.advanceEffect) - used)), currency);
+          if (use > 0) {
+            out.push({ invoiceAdjustmentId: a.id, amount: use, currency });
+            left = Money.round(left - use, currency);
+          }
+          if (left <= EPS) break;
+        }
+      }
+      if (left > 0.01) out.push({ sourceType: "ledger-opening", amount: left, currency });
       return out;
     },
     addReceipt(o) {
       return DB2.atomic("addReceipt", () => {
-        const consumptions = o.partyType === "supplierAdvance" ? this.consumeAdvanceSources("supplier", "supplier", o.partyId, o.currency || DB2.data.settings.baseCurrency, N(o.amount), o.sourceVoucherId || "") : [];
+        const consumptions = o.partyType === "supplierAdvance" ? this.consumeAdvanceSources("supplier", "supplier", o.partyId, o.currency || DB2.data.settings.baseCurrency, N(o.amount), o.sourceVoucherId || "", o.date || today()) : [];
         const future = byId(DB2.data.invoices, o.invoiceId);
         const pending = future && future.kind === "customer" && future.partyId === o.partyId && (future.partyType || "customer") === (o.partyType || "customer") && future.date > (o.date || today()) ? future : null;
         const r = VoucherWorkflows.addReceipt(composeLegacyVoucherDeps(), pending ? { ...o, asAdvance: true } : o);
@@ -7968,7 +8020,7 @@
     },
     addPayment(o, { ignoreApproval = false } = {}) {
       return DB2.atomic("addPayment", () => {
-        const consumptions = ["customerAdvance", "agentAdvance"].includes(o.partyType) ? this.consumeAdvanceSources("customer", o.partyType === "agentAdvance" ? "agent" : "customer", o.partyId, o.currency || DB2.data.settings.baseCurrency, N(o.amount), o.sourceVoucherId || "") : [];
+        const consumptions = ["customerAdvance", "agentAdvance"].includes(o.partyType) ? this.consumeAdvanceSources("customer", o.partyType === "agentAdvance" ? "agent" : "customer", o.partyId, o.currency || DB2.data.settings.baseCurrency, N(o.amount), o.sourceVoucherId || "", o.date || today()) : [];
         const future = byId(DB2.data.invoices, o.invoiceId);
         const pending = future && future.kind === "supplier" && future.partyId === o.partyId && (o.partyType || "supplier") === "supplier" && future.date > (o.date || today()) ? future : null;
         const p = VoucherWorkflows.addPayment(composeLegacyVoucherDeps(), pending ? { ...o, forceSupplierAdvance: true } : o, { ignoreApproval });
@@ -7986,6 +8038,7 @@
       return DB2.atomic("depositCheque", () => {
         const ch = byId(DB2.data.cheques, id);
         if (!ch || ch.direction !== "in" || ch.status !== "received") throw new Error("الشيك الوارد غير متاح للإيداع");
+        if (date < ch.date) throw new Error("لا يمكن إيداع الشيك بتاريخ سابق لتاريخ استلامه");
         const t = byId(DB2.data.treasuries, treasuryId);
         if (!t || t.active === false || t.type !== "bank") throw new Error("اختر حسابًا بنكيًا نشطًا");
         ch.status = "deposited";
@@ -7999,6 +8052,8 @@
       return DB2.atomic("clearCheque", () => {
         const ch = byId(DB2.data.cheques, id);
         if (!ch || !["received", "deposited", "issued"].includes(ch.status)) throw new Error("الشيك غير متاح للتحصيل");
+        if (date < ch.date) throw new Error("لا يمكن تحصيل أو صرف الشيك قبل تاريخ تسجيله");
+        if (ch.valueDate && date < ch.valueDate) throw new Error("لا يمكن تحصيل أو صرف الشيك قبل تاريخ استحقاقه");
         const t = byId(DB2.data.treasuries, treasuryId || ch.treasuryId);
         if (!t || t.active === false) throw new Error("اختر خزنة/بنك نشط");
         const currentBase = Currency2.toBase(ch.amount, ch.currency, date), carrying = N(ch.carryingBase) || Currency2.toBase(ch.amount, ch.currency, ch.date), tAmt = Money.round(currentBase / Currency2.rate(t.currency, date), t.currency), holdingRate = Accounting2.positionRate(ch.direction === "in" ? "1150" : "2150", "", "", ch.currency, date), lines = [];
@@ -8024,6 +8079,7 @@
       return DB2.atomic("bounceCheque", () => {
         const ch = byId(DB2.data.cheques, id);
         if (!ch || !["received", "issued", "deposited"].includes(ch.status)) throw new Error("الشيك غير متاح للارتداد");
+        if (date < ch.date) throw new Error("لا يمكن تسجيل ارتداد شيك قبل تاريخ إصداره/استلامه");
         if (!S(reason).trim()) throw new Error("سبب ارتداد الشيك مطلوب");
         const voucher = ch.direction === "in" ? byId(DB2.data.receipts, ch.voucherId) : byId(DB2.data.payments, ch.voucherId);
         if (!voucher) throw new Error("السند المرتبط مفقود");
@@ -8243,7 +8299,9 @@
         if (!t || t.type !== "cash") throw new Error("اختر خزنة نقدية");
         const date = o.date || today();
         Periods2.assertOpen(date);
-        const system = Money.round(Accounting2.treasuryBalance(t.id, date), t.currency), actual = Money.round(N(o.actual), t.currency), diff = actual - system, postDifference = o.postDifference === "yes", differenceAccountId = diff > 0 ? "4600" : diff < 0 ? "5600" : "", x = { id: iid(), no: Numbering.next("cashCount", date), date, treasuryId: t.id, system, actual, diff, currency: t.currency, note: o.note || "", differencePosted: false, differenceAccountId, status: "checked" };
+        const counted = Number(o.actual);
+        if (o.actual == null || S(o.actual).trim() === "" || !Number.isFinite(counted) || counted < 0) throw new Error("الجرد الفعلي للخزنة يجب أن يكون رقمًا غير سالب");
+        const system = Money.round(Accounting2.treasuryBalance(t.id, date), t.currency), actual = Money.round(counted, t.currency), diff = actual - system, postDifference = o.postDifference === "yes", differenceAccountId = diff > 0 ? "4600" : diff < 0 ? "5600" : "", x = { id: iid(), no: Numbering.next("cashCount", date), date, treasuryId: t.id, system, actual, diff, currency: t.currency, note: o.note || "", differencePosted: false, differenceAccountId, status: "checked" };
         DB2.data.cashCounts.unshift(x);
         if (Math.abs(diff) > EPS && postDifference) {
           const lines = diff > 0 ? [{ accountId: Accounting2.ensureTreasuryAccount(t), debit: diff, currency: t.currency, treasuryId: t.id }, { accountId: "4600", credit: diff, currency: t.currency }] : [{ accountId: "5600", debit: -diff, currency: t.currency }, { accountId: Accounting2.ensureTreasuryAccount(t), credit: -diff, currency: t.currency, treasuryId: t.id }];
@@ -8258,7 +8316,9 @@
     reconcileBank(o) {
       const t = byId(DB2.data.treasuries, o.treasuryId);
       if (!t || t.type !== "bank") throw new Error("اختر حسابًا بنكيًا");
-      const date = o.date || today(), system = Accounting2.treasuryBalance(t.id, date), statement = N(o.statementBalance), diff = statement - system, x = { id: iid(), no: Numbering.next("reconciliation", date), date, treasuryId: t.id, system, statement, diff, currency: t.currency, note: o.note || "", status: Math.abs(diff) <= 0.01 ? "matched" : "difference" };
+      const date = o.date || today(), statementRaw = Number(o.statementBalance);
+      if (o.statementBalance == null || S(o.statementBalance).trim() === "" || !Number.isFinite(statementRaw)) throw new Error("رصيد كشف البنك يجب أن يكون رقمًا صحيح الإدخال");
+      const system = Accounting2.treasuryBalance(t.id, date), statement = statementRaw, diff = statement - system, x = { id: iid(), no: Numbering.next("reconciliation", date), date, treasuryId: t.id, system, statement, diff, currency: t.currency, note: o.note || "", status: Math.abs(diff) <= 0.01 ? "matched" : "difference" };
       DB2.data.bankReconciliations.unshift(x);
       DB2.log("bank-compare", "treasury", t.id, `${x.no} • فرق ${money(diff, t.currency)}`);
       return x;
@@ -10033,13 +10093,19 @@
     },
     exportType(type) {
       AccessControl.require("dataexchange", "export");
+      if (!["customers", "suppliers", "agents"].includes(type) || !AccessControl.can(type, "view")) throw new Error("نوع التصدير أو الصلاحية غير مسموح");
       const arr = DB2.data[type] || [];
       if (!arr.length) throw new Error("لا توجد بيانات للتصدير");
       const keys = [...new Set(arr.flatMap((x) => Object.keys(x)).filter((k) => !["passwordHash", "passwordSalt"].includes(k)))];
       this.downloadCsv(`${type}_${today()}.csv`, [keys, ...arr.map((x) => keys.map((k) => typeof x[k] === "object" ? JSON.stringify(x[k] ?? "") : x[k] ?? ""))]);
     },
     downloadCsv(name, rows) {
-      const cell = /* @__PURE__ */ __name((v) => `"${S(v).replace(/"/g, '""').replace(/\r?\n/g, " ")}"`, "cell"), blob = new Blob(["\uFEFF" + rows.map((r) => r.map(cell).join(",")).join("\n")], { type: "text/csv;charset=utf-8" }), a = document.createElement("a");
+      const cell = /* @__PURE__ */ __name((v) => {
+        const raw = S(v).replace(/\r?\n/g, " ");
+        const plainNumber = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw);
+        const protectedValue = !plainNumber && /^[\x00-\x20\uFEFF]*[=+@-]/.test(raw) ? `'${raw}` : raw;
+        return `"${protectedValue.replace(/"/g, '""')}"`;
+      }, "cell"), blob = new Blob(["\uFEFF" + rows.map((r) => r.map(cell).join(",")).join("\n")], { type: "text/csv;charset=utf-8" }), a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = name;
       a.click();
@@ -10516,17 +10582,24 @@
       return c;
     },
     balanceText(type, id) {
+      const rows = [];
+      const add = /* @__PURE__ */ __name((map, positive, negative) => {
+        for (const [c, v] of Object.entries(map || {})) {
+          const val = N(v);
+          if (Math.abs(val) > EPS) rows.push(`${money(Math.abs(val), c)} ${val > 0 ? positive : negative}`);
+        }
+      }, "add");
       if (type === "customer") {
-        const map = Accounting2.partyReceivable("customer", id);
-        return Object.entries(map).map(([c, v]) => `${money(Math.abs(N(v)), c)} ${N(v) >= 0 ? "عليه" : "له"}`).join(" • ") || "0";
+        add(Accounting2.partyReceivable("customer", id), "عليه فواتير", "له تسوية ذمم");
+        add(Accounting2.customerAdvance("customer", id), "له مقدم", "عليه تسوية مقدم");
+      } else if (type === "supplier") {
+        add(Accounting2.supplierPayable(id), "له مستحقات", "عليه تسوية ذمم");
+        add(Accounting2.supplierAdvance(id), "مقدم للمورد", "تسوية مقدم للمورد");
+      } else {
+        add(Accounting2.partyReceivable("agent", id), "عليه فواتير", "له تسوية ذمم");
+        add(Accounting2.agentPayable(id), "له عمولات", "عليه تسوية عمولات");
+        add(Accounting2.customerAdvance("agent", id), "له مقدم", "عليه تسوية مقدم");
       }
-      if (type === "supplier") {
-        const map = Accounting2.supplierPayable(id);
-        return Object.entries(map).map(([c, v]) => `${money(Math.abs(N(v)), c)} ${N(v) >= 0 ? "له" : "عليه"}`).join(" • ") || "0";
-      }
-      const due = Accounting2.partyReceivable("agent", id), pay = Accounting2.agentPayable(id), rows = [];
-      for (const [c, v] of Object.entries(due)) if (Math.abs(N(v)) > EPS) rows.push(`${money(Math.abs(N(v)), c)} ${N(v) >= 0 ? "عليه" : "له"}`);
-      for (const [c, v] of Object.entries(pay)) if (Math.abs(N(v)) > EPS) rows.push(`${money(Math.abs(N(v)), c)} ${N(v) >= 0 ? "له عمولات" : "عليه تسوية"}`);
       return rows.join(" • ") || "0";
     },
     async modelAsync(type, id) {
@@ -12097,16 +12170,51 @@
       ["journal", "journal", "القيود اليومية", "الترحيل والمراجعة", "المحاسبة العامة"],
       ["accounts", "accounts", "دليل الحسابات", "شجرة الحسابات", "المحاسبة العامة"],
       ["trial", "trial", "ميزان المراجعة", "الأرصدة والحركات", "المحاسبة العامة"],
-      ["accruals", "clock", "الاستحقاقات والمؤجلات", "الاعتراف والتسويات", "المحاسبة العامة"],
+      ["accruals", "clock", "الاستحقاقات والمؤجلات", "الاعتراف والتسويات", "المحاسبة المتقدمة"],
       ["assets", "accounts", "الأصول الثابتة", "الإهلاك والاستبعاد", "التخطيط والإقفال"],
       ["loans", "payments", "القروض والمخصصات", "الجداول والمخصصات", "التخطيط والإقفال"],
       ["budgets", "reports", "الموازنات", "مقارنة المخطط والفعلي", "التخطيط والإقفال"],
       ["periods", "clock", "الفترات والإقفال", "فتح وإقفال ومراجعة", "التخطيط والإقفال"],
       ["currencies", "currencies", "العملات وأسعار الصرف", "الأسعار وإعادة التقييم", "الإعداد المالي"],
       ["taxes", "reports", "الضرائب", "السياسات والأكواد", "الإعداد المالي"],
-      ["costcenters", "costcenters", "مراكز التكلفة", "تحليل الربحية", "الإعداد المالي"]
+      ["costcenters", "costcenters", "مراكز التكلفة", "تحليل الربحية", "الإعداد المالي"],
+      ["reports", "reports", "التقارير المالية", "تقارير الأداء والأرباح والأرصدة", "التقارير والرقابة"],
+      ["approvals", "shield", "الاعتمادات", "الاعتمادات المالية المعلقة", "التقارير والرقابة"],
+      ["audit", "audit", "مراجعة القيود", "اختبارات سلامة الدفاتر", "التقارير والرقابة"]
     ]
   };
+  var HiddenCorePages = /* @__PURE__ */ new Set([
+    "crm",
+    "branches",
+    "market-readiness",
+    "quick-guide",
+    "owner",
+    "workcenter",
+    "umrah-hajj-services",
+    "umrah-tripops",
+    "umrah-incidents",
+    "umrah-dashboard",
+    "umrah-program-new",
+    "umrah-booking-new",
+    "umrah-seasons",
+    "umrah-costing",
+    "umrah-visas",
+    "umrah-hotels",
+    "umrah-flights",
+    "umrah-transport",
+    "umrah-trip-ready",
+    "umrah-control",
+    "umrah-settings",
+    "umrah-documents",
+    "umrah-program-workspace",
+    "umrah-booking-resume"
+  ]);
+  var DailyWorkspaceLayout = [
+    { id: "sales", name: "العملاء والمبيعات", sources: ["sales"] },
+    { id: "umrah", name: "السياحة والعمرة", sources: ["umrah", "tourism"] },
+    { id: "finance", name: "الحسابات والتقارير", sources: ["finance", "procurement"] },
+    { id: "admin", name: "الإدارة والإعدادات", sources: ["admin"] }
+  ];
   var PageTheme = {};
   for (const p of [...Nav.flatMap((g) => g[1]), ...Object.values(SuiteWorkspaceNav).flat()].map((x) => x[0])) PageTheme[p] = ["#087f82", "#e8f4f4"];
   var PageGroup = {};
@@ -12150,8 +12258,8 @@
         for (const x of d.receipts || []) add(x.treasuryId, x);
         for (const x of d.payments || []) add(x.treasuryId, x);
         for (const x of d.transfers || []) {
-          add(x.fromTreasuryId, x);
-          add(x.toTreasuryId, x);
+          add(x.fromTreasuryId || x.from, x);
+          add(x.toTreasuryId || x.to, x);
         }
         for (const x of d.expenses || []) add(x.treasuryId, x);
       }
@@ -13298,8 +13406,7 @@
             UmrahCore_Forms.serviceContract();
             break;
           case "program":
-            if (id) UmrahCore_Forms.program(id);
-            else return false;
+            UmrahCore_Forms.program(id || "");
             break;
           case "cost":
             if (id) UmrahCore_Forms.cost(id);
@@ -14751,25 +14858,52 @@
   // src/ui/ui-workspace-nav.ts
   var UI_WorkspaceNav = {
     workspaces() {
-      const configured = Store.get("settings").workspaces || [], known = new Set(Seed.settings.workspaces.flatMap((w) => w.pages));
-      const rows = Seed.settings.workspaces.map((def) => {
-        const saved = configured.find((w) => w.id === def.id);
-        return { ...def, active: saved?.active !== false, pages: [...def.pages, ...(saved?.pages || []).filter((p) => !known.has(p) && p !== "vendorowner")] };
-      }).filter((w) => w.active);
-      if (!AccessControl.currentUser()) return rows;
-      return rows.filter((w) => w.pages.some((p) => AccessControl.can(p)));
+      const configured = Store.get("settings").workspaces || [];
+      const definitions = Seed.settings.workspaces;
+      const known = new Set(definitions.flatMap((w) => w.pages));
+      return DailyWorkspaceLayout.flatMap((section) => {
+        const primary = definitions.find((w) => w.id === section.id);
+        const pages = section.sources.flatMap((source) => {
+          const def = definitions.find((w) => w.id === source);
+          const saved = configured.find((w) => w.id === source);
+          if (saved?.active === false) return [];
+          return [...def.pages, ...(saved?.pages || []).filter((p) => !known.has(p))];
+        });
+        if (section.id === "finance" && configured.find((w) => w.id === "finance")?.active !== false) {
+          pages.push("cheques", "assets", "loans", "budgets");
+        }
+        const workspace = { ...primary, ...section, pages: [...new Set(pages)].filter((p) => !HiddenCorePages.has(p)) };
+        return this.workspaceModules(workspace).length ? [workspace] : [];
+      });
     },
     activeWorkspace() {
       return this.workspaces().find((w) => w.id === this.workspaceId) || null;
     },
     workspaceForPage(page) {
-      return this.workspaces().find((w) => (w.pages || []).includes(page)) || null;
+      const workspaces = this.workspaces();
+      return workspaces.find((w) => w.pages.includes(page)) || workspaces.find((w) => w.sources.some((id) => Seed.settings.workspaces.find((def) => def.id === id)?.pages.includes(page))) || null;
     },
     workspaceModules(ws = this.activeWorkspace()) {
       if (!ws) return [];
-      if (SuiteWorkspaceNav[ws.id]) return SuiteWorkspaceNav[ws.id].filter((m) => AccessControl.can(m[0]));
-      const meta = Nav.flatMap((g) => g[1]);
-      return (ws.pages || []).map((p) => meta.find((m) => m[0] === p)).filter(Boolean).filter((m) => m[0] !== "vendorowner").filter((m) => AccessControl.can(m[0]));
+      const standard = Nav.flatMap((group) => group[1]);
+      const metadata = [...SuiteWorkspaceNav[ws.id] || [], ...standard];
+      const pages = new Set(ws.pages);
+      const modules = [];
+      for (const item of metadata) {
+        const [page] = item;
+        if (!pages.has(page) || page === "vendorowner" || !AccessControl.can(page)) continue;
+        pages.delete(page);
+        if (["umrah-contracts", "umrah-procurement", "purchaseorders"].includes(page)) {
+          modules.push([...item.slice(0, 4), "المشتريات والتعاقدات"]);
+        } else if (["assets", "loans", "budgets", "accruals"].includes(page)) {
+          modules.push([...item.slice(0, 4), "المحاسبة المتقدمة"]);
+        } else if (page === "suppliers") {
+          modules.push([...item.slice(0, 4), "الفواتير والمدفوعات"]);
+        } else {
+          modules.push(item);
+        }
+      }
+      return modules;
     },
     captureNavLocation() {
       return { type: "page", page: this.current || "dashboard", workspaceId: this.workspaceId || "", focusId: this.focusId || "" };
@@ -14820,21 +14954,13 @@
       return this.openPage(p);
     },
     openWorkspace(id, opts = {}) {
-      const ws = this.workspaces().find((w) => w.id === id);
-      if (!ws) return toast("القسم غير موجود أو موقوف", "error");
-      const modules = this.workspaceModules(ws);
-      if (!modules.length) return toast("لا توجد وحدات متاحة لك داخل هذا القسم", "warning");
-      if (!opts.skipHistory && !this._navRestoring) this.pushNavLocation();
-      this.workspaceId = id;
-      this.current = id === "umrah" ? modules[0][0] : "dashboard";
-      this.focusId = "";
-      this.setSidebarOpen(false);
-      this.closeMenus();
-      this.renderNav();
-      UIDocument.getElementById("pageTitle").textContent = ws.name;
-      UIDocument.getElementById("pageSubtitle").textContent = ws.description || "مساحة عمل";
-      this.renderCurrent();
-      this.updateNavButtons();
+      const sectionId = DailyWorkspaceLayout.find((section) => section.sources.includes(id))?.id || id;
+      const workspace = this.workspaces().find((w) => w.id === sectionId);
+      if (!workspace) return toast("القسم غير موجود أو موقوف", "error");
+      const modules = this.workspaceModules(workspace);
+      const preferred = { sales: "customers", umrah: "umrah-programs", finance: "invoices", admin: "settings" }[sectionId];
+      const landing = modules.find(([page]) => page === preferred) || modules[0];
+      return this.openPage(landing[0], "", opts);
     },
     backHome(opts = {}) {
       if (!opts.skipHistory && !this._navRestoring && !(this.current === "dashboard" && !this.workspaceId)) this.pushNavLocation();
@@ -14860,7 +14986,7 @@
       return `elhafez-shortcuts:${AccessControl.currentUser()?.id || "guest"}`;
     },
     shortcutAllowed(p) {
-      return !!p && p !== "dashboard" && AccessControl.can(p) && (!!this.workspaceForPage(p) || Nav.flatMap((x) => x[1]).some((x) => x[0] === p) || Object.values(SuiteWorkspaceNav).flat().some((x) => x[0] === p));
+      return !!p && p !== "dashboard" && !HiddenCorePages.has(p) && AccessControl.can(p) && !!this.workspaceForPage(p);
     },
     shortcuts() {
       let a = [];
@@ -14919,7 +15045,7 @@
         }
         group.items.push(item);
       }
-      return `<nav class="section-navigation" aria-label="وظائف القسم"><button type="button" class="section-tab ${this.current === "dashboard" || this.current === "umrah-dashboard" ? "active" : ""}" data-ui-workspace="${esc(this.workspaceId)}">ملخص القسم</button>${groups.map((g) => g.items.length === 1 ? `<button type="button" class="section-tab ${this.navModuleActive(g.items[0][0]) ? "active" : ""}" data-workspace-page="${g.items[0][0]}">${esc(g.items[0][2])}</button>` : `<details class="section-nav-group ${g.items.some((i) => this.navModuleActive(i[0])) ? "active" : ""}"><summary>${esc(g.name)}</summary><div class="section-nav-menu">${g.items.map((i) => `<button type="button" class="nav-btn ${this.navModuleActive(i[0]) ? "active" : ""}" data-workspace-page="${i[0]}">${esc(i[2])}</button>`).join("")}</div></details>`).join("")}</nav>`;
+      return `<nav class="section-navigation" aria-label="وظائف القسم">${groups.map((g) => g.items.length === 1 ? `<button type="button" class="section-tab ${this.navModuleActive(g.items[0][0]) ? "active" : ""}" data-workspace-page="${g.items[0][0]}">${esc(g.items[0][2])}</button>` : `<details class="section-nav-group ${g.items.some((i) => this.navModuleActive(i[0])) ? "active" : ""}"><summary>${esc(g.name)}</summary><div class="section-nav-menu">${g.items.map((i) => `<button type="button" class="nav-btn ${this.navModuleActive(i[0]) ? "active" : ""}" data-workspace-page="${i[0]}">${esc(i[2])}</button>`).join("")}</div></details>`).join("")}</nav>`;
     },
     sectionNavigation() {
       const ws = this.activeWorkspace();
@@ -14932,7 +15058,7 @@
       for (const other of group.children) if (other !== el && other instanceof HTMLDetailsElement && other.open) other.open = false;
     },
     renderNav() {
-      const ws = this.activeWorkspace(), home = `<button type="button" class="nav-btn ${!ws ? "active" : ""}" data-main-home="1" data-ui-back-home="1"><span class="nav-ico">${icon("dashboard")}</span><span class="nav-copy"><b>مساحة عملي</b></span></button>`;
+      const ws = this.activeWorkspace(), home = `<button type="button" class="nav-btn ${!ws ? "active" : ""}" data-main-home="1" data-ui-back-home="1"><span class="nav-ico">${icon("dashboard")}</span><span class="nav-copy"><b>الرئيسية</b></span></button>`;
       const sections = this.workspaces().map((w) => `<button type="button" class="nav-btn ${ws?.id === w.id ? "active" : ""}" data-workspace-home="${esc(w.id)}" data-ui-workspace="${esc(w.id)}"><span class="nav-ico">${icon(w.icon || "file")}</span><span class="nav-copy"><b>${esc(w.name)}</b></span></button>`).join("");
       UIDocument.getElementById("nav").innerHTML = `<nav class="main-section-nav" aria-label="الأقسام الرئيسية">${home}${sections}</nav><div class="mobile-side-tools"><button class="btn small ghost" data-ui-mobile-search="1">بحث</button><button class="btn small danger" data-auth-logout="1">خروج</button></div>`;
     },
@@ -15004,14 +15130,7 @@
       return this.restoreNavLocation(loc);
     },
     goUp() {
-      if (this.current !== "dashboard" && this.workspaceId) {
-        this.pushNavLocation();
-        return this.openWorkspace(this.workspaceId, { skipHistory: true });
-      }
-      if (this.current === "dashboard" && this.workspaceId) {
-        this.pushNavLocation();
-        return this.backHome({ skipHistory: true });
-      }
+      if (this.current !== "dashboard" || this.workspaceId) return this.backHome();
       return toast("أنت بالفعل في أعلى مستوى", "warning");
     }
   };
@@ -16125,6 +16244,12 @@
       FormsDocument.getElementById("modalSubmitText").textContent = d.submitLabel || "حفظ البيانات";
       FormsDocument.getElementById("modalBody").innerHTML = `${d.note ? `<div class="form-intro">${d.note}</div>` : ""}${this.renderFields(d)}`;
       this.bindNativeContactPicker();
+      if (type === "user" && !ctx.editId) {
+        const role = form.querySelector('[name="role"]'), costs = form.querySelector('[name="viewCosts"]');
+        role?.addEventListener("change", () => {
+          if (costs) costs.value = ["admin", "manager", "accountant", "cashier", "auditor"].includes(role.value) ? "true" : "false";
+        });
+      }
       modal.dataset.locked = type === "changePassword" && AccessControl.currentUser()?.mustChangePassword ? "1" : "0";
       modal.classList.add("show");
       form.noValidate = true;
@@ -16236,8 +16361,14 @@
       box.classList.remove("picker-mobile", "picker-up");
       box.style.cssText = "";
       const action = input.dataset.onselect;
-      if (action === "receiptInvoice") this.refreshInvoiceSelect(hidden, "customer");
-      if (action === "paymentInvoice") this.refreshInvoiceSelect(hidden, "supplier");
+      if (action === "receiptInvoice") {
+        this.refreshInvoiceSelect(hidden, "customer");
+        this.toggleVoucherCounterAccount();
+      }
+      if (action === "paymentInvoice") {
+        this.refreshInvoiceSelect(hidden, "supplier");
+        this.toggleVoucherCounterAccount();
+      }
       if (action === "invoiceDue") this.refreshInvoiceDue(hidden, input.dataset.kind);
     },
     refreshInvoiceDue(hidden, kind = "customerParty") {
@@ -16255,8 +16386,19 @@
       if (hidden?.value) this.refreshInvoiceDue(hidden, input?.dataset?.kind || "customerParty");
     },
     partyRef(type) {
-      if (type === "receipt") return [{ value: "other|", label: "إيراد / طرف آخر" }, ...FormDefinitionQueries.activeCustomers(formDeps()).map((x) => ({ value: `customer|${x.id}`, label: `عميل — ${x.no} — ${x.name}` })), ...FormDefinitionQueries.activeAgents(formDeps()).map((x) => ({ value: `agent|${x.id}`, label: `مندوب — ${x.no} — ${x.name}` })), ...FormDefinitionQueries.activeSuppliers(formDeps()).map((x) => ({ value: `supplierAdvance|${x.id}`, label: `استرداد مقدم من مورد — ${x.no} — ${x.name}` }))];
-      return [{ value: "other|", label: "طرف آخر / تسوية" }, ...FormDefinitionQueries.activeSuppliers(formDeps()).map((x) => ({ value: `supplier|${x.id}`, label: `مورد — ${x.no} — ${x.name}` })), ...FormDefinitionQueries.activeCustomers(formDeps()).map((x) => ({ value: `customerAdvance|${x.id}`, label: `رد مقدم لعميل — ${x.no} — ${x.name}` })), ...FormDefinitionQueries.activeAgents(formDeps()).map((x) => ({ value: `agentAdvance|${x.id}`, label: `رد مقدم لمندوب — ${x.no} — ${x.name}` }))];
+      if (type === "receipt") return [{ value: "other|", label: "إيراد مستقل — لا يخصم من فاتورة عميل" }, ...FormDefinitionQueries.activeCustomers(formDeps()).map((x) => ({ value: `customer|${x.id}`, label: `عميل — ${x.no} — ${x.name}` })), ...FormDefinitionQueries.activeAgents(formDeps()).map((x) => ({ value: `agent|${x.id}`, label: `مندوب — ${x.no} — ${x.name}` })), ...FormDefinitionQueries.activeSuppliers(formDeps()).map((x) => ({ value: `supplierAdvance|${x.id}`, label: `استرداد مقدم من مورد — ${x.no} — ${x.name}` }))];
+      return [{ value: "other|", label: "مصروف / تسوية مستقلة — لا تسدد فاتورة مورد" }, ...FormDefinitionQueries.activeSuppliers(formDeps()).map((x) => ({ value: `supplier|${x.id}`, label: `مورد — ${x.no} — ${x.name}` })), ...FormDefinitionQueries.activeCustomers(formDeps()).map((x) => ({ value: `customerAdvance|${x.id}`, label: `رد مقدم لعميل — ${x.no} — ${x.name}` })), ...FormDefinitionQueries.activeAgents(formDeps()).map((x) => ({ value: `agentAdvance|${x.id}`, label: `رد مقدم لمندوب — ${x.no} — ${x.name}` }))];
+    },
+    toggleVoucherCounterAccount() {
+      const form = FormsDocument.getElementById("modalForm"), counter = form?.querySelector("[name=creditAccountId], [name=debitAccountId]");
+      if (!counter) return;
+      const ref = form.querySelector("[name=partyRef]"), isOther = S(ref?.value).split("|")[0] === "other", field = counter.closest(".field");
+      if (field) {
+        field.hidden = !isOther;
+        field.style.display = isOther ? "" : "none";
+      }
+      counter.required = isOther;
+      if (!isOther) counter.value = "";
     },
     togglePaymentMeta(sel) {
       if (!sel) return;
@@ -16296,7 +16438,7 @@
       if (!target) return;
       let open = [], draft = [];
       if (kind === "customer" && ["customer", "agent"].includes(pType)) {
-        open = Invoices2.openFor("customer", pId);
+        open = Invoices2.openFor("customer", pId, pType);
         draft = FormDefinitionQueries.draftCustomerInvoices(formDeps(), pId, pType);
       }
       if (kind === "supplier" && pType === "supplier") {
@@ -16304,7 +16446,7 @@
         draft = FormDefinitionQueries.draftSupplierInvoices(formDeps(), pId);
       }
       const items = [...open, ...draft], metrics = Invoices2.listMetrics(items);
-      target.innerHTML = '<option value="">تخصيص تلقائي للأقدم / دفعة مقدمة</option>' + items.map((x) => `<option value="${esc(x.id)}" ${x.id === preferred ? "selected" : ""}>${esc(x.no)} — ${x.status === "draft" ? `مسودة — سيُربط عند الترحيل` : `متبقي ${money(metrics.get(x.id).remaining, x.currency)}`}</option>`).join("");
+      target.innerHTML = '<option value="">بدون اختيار: يسدد الأقدم أولًا، والباقي يُسجل مقدمًا</option>' + items.map((x) => `<option value="${esc(x.id)}" ${x.id === preferred ? "selected" : ""}>${esc(x.no)} — ${x.status === "draft" ? `مسودة — سيُربط عند الترحيل` : `متبقي ${money(metrics.get(x.id).remaining, x.currency)}`}</option>`).join("");
       const chosen = preferred ? items.find((x) => x.id === preferred) : items.length === 1 ? items[0] : null;
       if (chosen) {
         target.value = chosen.id;
@@ -16367,16 +16509,23 @@
       FormsDocument.getElementById("modalSubtitle").textContent = financialLocked ? "الأثر المالي مقفول بعد الترحيل؛ التفاصيل التشغيلية فقط قابلة للتعديل." : "ابحث عن الأطراف مباشرة، وحدد عمولة الخدمة إن وجدت.";
       FormsDocument.getElementById("modalIcon").innerHTML = icon("services");
       FormsDocument.getElementById("modalSubmitText").textContent = "حفظ الخدمة";
-      FormsDocument.getElementById("modalBody").innerHTML = `<div class="form-grid"><div class="field"><label>التاريخ</label><input name="date" type="date" value="${s?.date || today()}" ${s ? "readonly" : ""}></div><div class="field"><label>نوع الخدمة</label><select name="type" data-form-service-fields="1" ${financialLocked ? "disabled" : ""}>${typeItems.map((x) => `<option value="${esc(x.value)}" ${x.value === s?.type ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>مصدر التنفيذ</label><select name="inventoryMode" ${financialLocked ? "disabled" : ""}><option value="auto" ${!s?.inventoryMode || s.inventoryMode === "auto" ? "selected" : ""}>تلقائي — استخدم مخزون الشركة أولًا</option><option value="inventory" ${s?.inventoryMode === "inventory" ? "selected" : ""}>من مخزون/تعاقد الشركة فقط</option><option value="external" ${s?.inventoryMode === "external" ? "selected" : ""}>شراء خارجي من مورد</option></select><div class="field-hint">التلقائي يبحث في التعاقدات المتاحة أولًا، ثم ينتقل للشراء الخارجي فقط إذا لم يجد تطابقًا.</div></div><div class="field"><label>التعاقد/المخزون — اختياري</label><select id="serviceInventoryContract" name="inventoryContractId" ${financialLocked ? "disabled" : ""}>${typeof TourismServiceInventory !== "undefined" ? TourismServiceInventory.optionsHtml(s?.type || typeItems[0]?.value || "", s?.inventorySource?.contractId || "") : '<option value="">تلقائي</option>'}</select></div>${this.picker("customerId", "العميل", "customer", customerValue, { placeholder: "اكتب اسم العميل أو كوده أو هاتفه...", required: true, disabled: financialLocked })}${this.picker("supplierId", "المورد", "supplier", supplierValue, { placeholder: "ابحث عن المورد...", required: false, disabled: financialLocked })}${this.picker("agentId", "المندوب", "agent", agentValue, { placeholder: "ابحث عن المندوب...", required: false, disabled: financialLocked })}<div class="field"><label>المديونية</label><select name="billToAgent" ${financialLocked ? "disabled" : ""}><option value="no" ${s?.billTo !== "agent" ? "selected" : ""}>على العميل</option><option value="yes" ${s?.billTo === "agent" ? "selected" : ""}>على المندوب</option></select></div>${financialLocked ? "" : `<div class="field"><label>سعر البيع</label><input name="sale" type="number" min="0" value="${s?.sale || 0}"></div><div class="field"><label>عملة البيع</label><select name="saleCurrency">${cur.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.saleCurrency || FormDefinitionQueries.baseCurrency(formDeps())) ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>ضريبة البيع</label><select name="saleTaxId">${this.taxItems("sales").map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.saleTaxId || "TAX0") ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>استحقاق العميل</label><input name="dueDate" type="date" value="${s?.dueDate || today()}"></div><div class="field"><label>تكلفة الشراء الخارجي (إن وجد)</label><input name="cost" type="number" min="0" value="${s?.externalCost ?? s?.cost ?? 0}"><div class="field-hint">إذا كفى مخزون الشركة بالكامل يتجاهل النظام هذا المبلغ. إذا كفى جزءًا فقط يُضاف كمبلغ شراء الجزء الخارجي.</div></div><div class="field"><label>عملة الشراء الخارجي</label><select name="costCurrency">${cur.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.externalCostCurrency || s?.costCurrency || FormDefinitionQueries.baseCurrency(formDeps())) ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>ضريبة التكلفة</label><select name="costTaxId">${this.taxItems("purchase").map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.costTaxId || "TAX0") ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>استحقاق المورد</label><input name="supplierDueDate" type="date" value="${s?.supplierDueDate || today()}"></div><div class="field"><label>مركز التكلفة</label><select name="costCenterId"><option value="">بدون</option>${cc.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.costCenterId || "CC-TOUR") ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>طريقة عمولة المندوب</label><select name="commissionMode"><option value="auto" ${(s?.commissionMode || "auto") === "auto" ? "selected" : ""}>تلقائي حسب قاعدة المندوب</option><option value="fixed" ${s?.commissionMode === "fixed" ? "selected" : ""}>مبلغ ثابت لهذه الخدمة</option><option value="percent" ${s?.commissionMode === "percent" ? "selected" : ""}>نسبة من سعر البيع</option><option value="none" ${s?.commissionMode === "none" ? "selected" : ""}>بدون عمولة</option></select></div><div class="field"><label>قيمة / نسبة العمولة</label><input name="commissionValue" type="number" min="0" step="0.01" value="${s?.commissionValue || 0}"><div class="field-hint">تُستخدم فقط عند اختيار مبلغ ثابت أو نسبة.</div></div><div class="field"><label>عملة العمولة</label><select name="commissionCurrency">${cur.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.commissionCurrency || s?.saleCurrency || FormDefinitionQueries.baseCurrency(formDeps())) ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div>${!s ? `<div class="field"><label>الحفظ</label><select name="status"><option value="draft">مسودة</option><option value="confirmed">تأكيد وترحيل</option></select></div>` : ""}`}</div><div id="serviceDynamic" class="form-grid mt-16"></div><div class="field mt-16"><label>البيان / ملاحظات</label><textarea name="description">${esc(s?.description || "")}</textarea></div>${financialLocked ? `<div class="form-intro mt-12">حالة فاتورة العميل: <b>${sl(s?.billingStatus || FormDefinitionQueries.invoice(formDeps(), s?.customerInvoiceId)?.status || "-")}</b>${s?.commissionId ? ` • العمولة: <b>${sl(FormDefinitionQueries.commission(formDeps(), s.commissionId)?.status || "pending")}</b>` : ""}</div>` : ""}`;
+      FormsDocument.getElementById("modalBody").innerHTML = `<div class="form-grid"><div class="field"><label>التاريخ</label><input name="date" type="date" value="${s?.date || today()}" ${s ? "readonly" : ""}></div><div class="field"><label>نوع الخدمة</label><select name="type" data-form-service-fields="1" ${financialLocked ? "disabled" : ""}>${typeItems.map((x) => `<option value="${esc(x.value)}" ${x.value === s?.type ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div>${this.picker("customerId", "العميل", "customer", customerValue, { placeholder: "اكتب اسم العميل أو كوده أو هاتفه...", required: true, disabled: financialLocked })}${this.picker("supplierId", "المورد", "supplier", supplierValue, { placeholder: "ابحث عن المورد...", required: false, disabled: financialLocked })}${financialLocked ? "" : `<div class="field"><label>سعر البيع</label><input name="sale" type="number" min="0" value="${s?.sale || 0}"></div><div class="field"><label>عملة البيع</label><select name="saleCurrency">${cur.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.saleCurrency || FormDefinitionQueries.baseCurrency(formDeps())) ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>تكلفة الشراء الخارجي (إن وجد)</label><input name="cost" type="number" min="0" value="${s?.externalCost ?? s?.cost ?? 0}"></div><div class="field"><label>عملة الشراء الخارجي</label><select name="costCurrency">${cur.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.externalCostCurrency || s?.costCurrency || FormDefinitionQueries.baseCurrency(formDeps())) ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div>${!s ? `<div class="field"><label>الحفظ</label><select name="status"><option value="draft">مسودة</option><option value="confirmed">تأكيد وترحيل</option></select></div>` : ""}`}</div><div class="field mt-16"><label>البيان / ملاحظات</label><textarea name="description">${esc(s?.description || "")}</textarea></div><details class="form-section mt-16"><summary>المورد والمندوب والتعاقدات وتفاصيل الخدمة</summary>
+ <div class="form-grid"><div class="field"><label>مصدر التنفيذ</label><select name="inventoryMode" ${financialLocked ? "disabled" : ""}><option value="auto" ${s?.inventoryMode === "auto" ? "selected" : ""}>تلقائي — استخدم مخزون الشركة أولًا</option><option value="inventory" ${s?.inventoryMode === "inventory" ? "selected" : ""}>من مخزون/تعاقد الشركة فقط</option><option value="external" ${!s?.inventoryMode || s.inventoryMode === "external" ? "selected" : ""}>شراء خارجي من مورد</option></select></div><div class="field"><label>التعاقد/المخزون — اختياري</label><select id="serviceInventoryContract" name="inventoryContractId" ${financialLocked ? "disabled" : ""}>${typeof TourismServiceInventory !== "undefined" ? TourismServiceInventory.optionsHtml(s?.type || typeItems[0]?.value || "", s?.inventorySource?.contractId || "") : '<option value="">تلقائي</option>'}</select></div>${this.picker("agentId", "المندوب", "agent", agentValue, { placeholder: "ابحث عن المندوب...", required: false, disabled: financialLocked })}<div class="field"><label>المديونية</label><select name="billToAgent" ${financialLocked ? "disabled" : ""}><option value="no" ${s?.billTo !== "agent" ? "selected" : ""}>على العميل</option><option value="yes" ${s?.billTo === "agent" ? "selected" : ""}>على المندوب</option></select></div>${financialLocked ? "" : `<div class="field"><label>ضريبة البيع</label><select name="saleTaxId">${this.taxItems("sales").map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.saleTaxId || "TAX0") ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>استحقاق العميل</label><input name="dueDate" type="date" value="${s?.dueDate || today()}"></div><div class="field"><label>ضريبة التكلفة</label><select name="costTaxId">${this.taxItems("purchase").map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.costTaxId || "TAX0") ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>استحقاق المورد</label><input name="supplierDueDate" type="date" value="${s?.supplierDueDate || today()}"></div><div class="field"><label>مركز التكلفة</label><select name="costCenterId"><option value="">بدون</option>${cc.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.costCenterId || "CC-TOUR") ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>طريقة عمولة المندوب</label><select name="commissionMode"><option value="auto" ${(s?.commissionMode || "auto") === "auto" ? "selected" : ""}>تلقائي حسب قاعدة المندوب</option><option value="fixed" ${s?.commissionMode === "fixed" ? "selected" : ""}>مبلغ ثابت لهذه الخدمة</option><option value="percent" ${s?.commissionMode === "percent" ? "selected" : ""}>نسبة من سعر البيع</option><option value="none" ${s?.commissionMode === "none" ? "selected" : ""}>بدون عمولة</option></select></div><div class="field"><label>قيمة / نسبة العمولة</label><input name="commissionValue" type="number" min="0" step="0.01" value="${s?.commissionValue || 0}"><div class="field-hint">تُستخدم فقط عند اختيار مبلغ ثابت أو نسبة.</div></div><div class="field"><label>عملة العمولة</label><select name="commissionCurrency">${cur.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.commissionCurrency || s?.saleCurrency || FormDefinitionQueries.baseCurrency(formDeps())) ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div>`}</div>
+ <div id="serviceDynamic" class="form-grid"></div>
+ </details>${financialLocked ? `<div class="form-intro mt-12">حالة فاتورة العميل: <b>${sl(s?.billingStatus || FormDefinitionQueries.invoice(formDeps(), s?.customerInvoiceId)?.status || "-")}</b>${s?.commissionId ? ` • العمولة: <b>${sl(FormDefinitionQueries.commission(formDeps(), s.commissionId)?.status || "pending")}</b>` : ""}</div>` : ""}`;
       modal.classList.add("show");
       this._serviceEdit = s;
       this.serviceFields(s?.type || typeItems[0]?.value || "");
       form.noValidate = true;
-      form.onsubmit = (e) => {
+      form.onsubmit = async (e) => {
         e.preventDefault();
+        if (form.dataset.busy === "1") return;
+        const submit = form.querySelector("button[type=submit]");
+        form.dataset.busy = "1";
+        if (submit) submit.disabled = true;
         try {
           this.validateForm(e.target);
-          const fd = new FormData(e.target), o = Object.fromEntries(fd);
+          const o = Object.fromEntries(new FormData(e.target));
           if (s && financialLocked) {
             o.type = s.type;
             o.customerId = s.customerId;
@@ -16384,12 +16533,15 @@
             o.agentId = s.agentId;
             o.billToAgent = s.billTo === "agent" ? "yes" : "no";
           }
-          FormDefinitionCommands.saveService(formDeps(), s, o, !!financialLocked);
+          await Store.atomicAsync("serviceCommit", async () => FormDefinitionCommands.saveService(formDeps(), s, o, !!financialLocked), { strict: true, render: false });
           UI5.closeModal(true);
-          FormDefinitionCommands.commit(formDeps());
+          UI5.renderCurrent();
           toast("تم حفظ الخدمة");
         } catch (err) {
           toast(err.message, "error");
+        } finally {
+          delete form.dataset.busy;
+          if (submit) submit.disabled = false;
         }
       };
     },
@@ -16500,26 +16652,35 @@
       FormsDocument.getElementById("modalSubtitle").textContent = isPO ? "أمر الشراء تشغيلي مرن؛ يصبح الأثر المالي محكومًا عند تحويله لفاتورة مورد." : "عرض السعر مرن ولا يؤثر محاسبيًا حتى تحويله لفاتورة.";
       FormsDocument.getElementById("modalIcon").innerHTML = icon(isPO ? "suppliers" : "invoices");
       FormsDocument.getElementById("modalSubmitText").textContent = "حفظ";
-      FormsDocument.getElementById("modalBody").innerHTML = `<div class="form-grid"><div class="field"><label>التاريخ</label><input name="date" type="date" value="${doc?.date || today()}"></div>${this.picker("partyId", isPO ? "المورد" : "العميل", isPO ? "supplier" : "customer", doc?.[isPO ? "supplierId" : "partyId"] || "", { required: true, placeholder: isPO ? "ابحث عن المورد..." : "ابحث عن العميل..." })}<div class="field"><label>العملة</label><select name="currency">${cur.map((x) => `<option value="${esc(x.value)}" ${x.value === (doc?.currency || FormDefinitionQueries.baseCurrency(formDeps())) ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>${isPO ? "تاريخ التوريد المتوقع" : "صالح حتى"}</label><input name="limitDate" type="date" value="${doc?.[isPO ? "expectedDate" : "validUntil"] || ""}"></div>${isPO ? `${this.picker("programId", "برنامج العمرة (اختياري)", "program", doc?.programId || c.programId || "", { required: false, placeholder: "ابحث عن البرنامج أو اتركه فارغًا..." })}<div class="field"><label>مرجع المورد</label><input name="externalRef" value="${esc(doc?.externalRef || "")}"></div>` : ""}<div class="field full"><label>ملاحظات</label><input name="notes" value="${esc(doc?.notes || "")}"></div></div><div class="line-builder mt-16"><div class="card-head"><h3>البنود</h3><button type="button" class="btn small soft" data-form-add-line="commercial">+ بند</button></div><div id="commercialLines"></div></div>`;
+      FormsDocument.getElementById("modalBody").innerHTML = `<div class="form-grid"><div class="field"><label>التاريخ</label><input name="date" type="date" value="${doc?.date || today()}"></div>${this.picker("partyId", isPO ? "المورد" : "العميل", isPO ? "supplier" : "customer", doc?.[isPO ? "supplierId" : "partyId"] || "", { required: true, placeholder: isPO ? "ابحث عن المورد..." : "ابحث عن العميل..." })}<div class="field"><label>العملة</label><select name="currency">${cur.map((x) => `<option value="${esc(x.value)}" ${x.value === (doc?.currency || FormDefinitionQueries.baseCurrency(formDeps())) ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><details class="field full commercial-more" ${doc?.[isPO ? "expectedDate" : "validUntil"] || doc?.programId || c.programId || doc?.externalRef ? "open" : ""}><summary>تفاصيل إضافية (اختياري)</summary><div class="form-grid"><div class="field"><label>${isPO ? "تاريخ التوريد المتوقع" : "صالح حتى"}</label><input name="limitDate" type="date" value="${doc?.[isPO ? "expectedDate" : "validUntil"] || ""}"></div>${isPO ? `${this.picker("programId", "برنامج العمرة (اختياري)", "program", doc?.programId || c.programId || "", { required: false, placeholder: "ابحث عن البرنامج أو اتركه فارغًا..." })}<div class="field"><label>مرجع المورد</label><input name="externalRef" value="${esc(doc?.externalRef || "")}"></div>` : ""}</div></details><div class="field full"><label>ملاحظات</label><input name="notes" value="${esc(doc?.notes || "")}"></div></div><div class="line-builder mt-16"><div class="card-head"><h3>البنود</h3><button type="button" class="btn small soft" data-form-add-line="commercial">+ بند</button></div><div id="commercialLines"></div></div>`;
       modal.classList.add("show");
       (doc?.lines?.length ? doc.lines : [{}]).forEach((l) => this.addCommercialLine(l));
       form.noValidate = true;
-      form.onsubmit = (e) => {
+      form.onsubmit = async (e) => {
         e.preventDefault();
+        if (form.dataset.commercialSubmitting === "1") return;
+        form.dataset.commercialSubmitting = "1";
         try {
           this.validateForm(e.target);
-          const fd = new FormData(e.target), desc = fd.getAll("cDesc"), qty = fd.getAll("cQty"), price = fd.getAll("cPrice"), tax = fd.getAll("cTax"), lines = desc.map((d, i) => ({ description: d, qty: N(qty[i]), price: N(price[i]), taxId: tax[i] || "TAX0" })).filter((x) => x.description && x.qty > 0), o = { date: fd.get("date"), currency: fd.get("currency"), lines, notes: fd.get("notes") || "" };
+          const fd = new FormData(e.target), desc = fd.getAll("cDesc"), qty = fd.getAll("cQty"), price = fd.getAll("cPrice"), tax = fd.getAll("cTax"), lines = desc.map((d, i) => ({ description: d, qty: N(qty[i]), price: N(price[i]), taxId: tax[i] || "TAX0" })).filter((x) => x.description && x.qty > 0);
+          if (!lines.length) throw new Error("أضف بندًا واحدًا على الأقل");
+          if (lines.some((x) => !Number.isFinite(x.price) || x.price < 0)) throw new Error("تأكد من سعر كل بند");
+          const o = { date: fd.get("date"), currency: fd.get("currency"), lines, notes: fd.get("notes") || "" };
           if (isPO) {
             Object.assign(o, { supplierId: fd.get("partyId"), programId: fd.get("programId") || "", expectedDate: fd.get("limitDate"), externalRef: fd.get("externalRef") || "" });
           } else {
             Object.assign(o, { partyId: fd.get("partyId"), validUntil: fd.get("limitDate") });
           }
-          const completion = saveDocument(o);
+          await Store.atomicAsync("commercialDocumentCommit", () => {
+            const completion = saveDocument(o);
+            return completion.persist();
+          }, { strict: true });
           UI5.closeModal(true);
-          completion.persist();
-          toast("تم الحفظ");
+          toast("تم حفظ المستند");
         } catch (err) {
-          toast(err.message, "error");
+          toast(err.message || "تعذر حفظ المستند", "error");
+        } finally {
+          delete form.dataset.commercialSubmitting;
         }
       };
     },
@@ -16547,6 +16708,7 @@
           if (c.partyType && c.partyId) p.value = `${c.partyType}|${c.partyId}`;
           this.refreshInvoiceSelect(p, "customer", c.invoiceId);
           this.autoFinancialDefaults();
+          this.toggleVoucherCounterAccount();
           this.togglePaymentMeta(FormsDocument.querySelector("[name=paymentMethod]"));
         }, "after") },
         payment: { page: "payments", action: "add", title: c.title || "سند صرف", subtitle: c.subtitle || "", note: c.formNote || "", submitLabel: c.submitLabel || "حفظ البيانات", icon: "payments", fields: [["date", "التاريخ", "date", { value: c.date || today() }], ["partyRef", "الطرف", "picker", { value: c.partyType && c.partyId ? `${c.partyType}|${c.partyId}` : "", kind: "paymentParty", onselect: "paymentInvoice", placeholder: "ابحث عن المورد أو الطرف..." }], ["treasuryId", "الخزنة / البنك (للشيك: بنك الصرف)", "select", { value: c.treasuryId || "", items: tr, required: false }], ["amount", "المبلغ", "number", { value: c.amount || "", min: 0.01 }], ["currency", "العملة", "select", { value: c.currency || FormDefinitionQueries.baseCurrency(fd), items: cur, onchange: "Forms.autoTreasuryFromCurrency(this)" }], ["invoiceId", "فاتورة المورد (مفتوحة أو مسودة)", "select", { value: c.invoiceId || "", required: false, items: [] }], ["paymentMethod", "طريقة الدفع", "select", { value: c.paymentMethod || "cash", items: payMethods, onchange: "Forms.togglePaymentMeta(this)" }], ["referenceNo", "رقم التحويل / العملية / الشيك", "text", { value: c.referenceNo || "", required: false }], ["bankName", "البنك / الجهة", "text", { value: c.bankName || "", required: false }], ["valueDate", "تاريخ القيمة / استحقاق الشيك", "date", { value: c.valueDate || "", required: false }], ["debitAccountId", "الحساب المقابل للطرف الآخر", "select", { required: false, items: this.accountItems((a) => !a.control && !a.treasuryId) }], ["note", "البيان", "textarea", { value: c.note || "", required: false }, true]], submit: /* @__PURE__ */ __name((o) => DocumentWorkflows.createPayment(composeLegacyActionDeps(), o, c), "submit"), after: /* @__PURE__ */ __name(() => {
@@ -16560,6 +16722,7 @@
           }
           const inv = FormsDocument.querySelector("[name=invoiceId]");
           if (inv && c.invoiceId) inv.value = c.invoiceId;
+          this.toggleVoucherCounterAccount();
           this.togglePaymentMeta(FormsDocument.querySelector("[name=paymentMethod]"));
         }, "after") },
         expense: { page: "expenses", action: expense ? "edit" : "add", title: expense ? "تعديل مسودة مصروف" : "مصروف جديد", icon: "expenses", fields: [["date", "التاريخ", "date", { value: expense?.date || today() }], ["status", "الحفظ", "select", { value: expense?.status || "draft", disabled: !!expense, items: [{ value: "draft", label: "مسودة" }, { value: "posted", label: "ترحيل الآن" }] }], ["category", "التصنيف", "select", { value: expense?.category || "", items: ExpenseCategories.items(expense?.category || ""), onchange: "Forms.applyExpenseCategoryDefaults(this.value)" }], ["expenseAccountId", "حساب المصروف", "select", { value: expense?.expenseAccountId || ExpenseCategories.byName(expense?.category || "")?.expenseAccountId || "5200", items: this.accountItems((a) => a.type === "expense") }], ["mode", "المعالجة", "select", { value: expense?.mode || "paid", items: [{ value: "paid", label: "مدفوع الآن" }, { value: "accrued", label: "مستحق لمورد" }, { value: "prepaid", label: "مصروف مقدم" }] }], ["amount", "المبلغ قبل الضريبة", "number", { value: expense?.amount || "", min: 0.01 }], ["taxId", "الضريبة", "select", { value: expense?.taxId || "TAX0", items: this.taxItems("purchase") }], ["currency", "العملة", "select", { value: expense?.currency || FormDefinitionQueries.baseCurrency(fd), items: cur, onchange: "Forms.autoTreasuryFromCurrency(this)" }], ["treasuryId", "الخزنة", "select", { value: expense?.treasuryId || "", items: tr, required: false }], ["supplierId", "المورد", "picker", { value: expense?.supplierId || "", kind: "supplier", required: false, placeholder: "ابحث عن المورد..." }], ["months", "عدد أشهر توزيع المقدم", "number", { value: expense?.months || 1, min: 1, required: false }], ["costCenterId", "مركز التكلفة", "select", { value: expense?.costCenterId || "", items: cc, required: false }], ["dueDate", "استحقاق المورد", "date", { required: false }], ["paymentMethod", "طريقة الدفع", "select", { value: "cash", items: payMethods, required: false, onchange: "Forms.togglePaymentMeta(this)" }], ["referenceNo", "مرجع الدفع", "text", { required: false }], ["bankName", "البنك", "text", { required: false }], ["valueDate", "تاريخ القيمة", "date", { required: false }], ["description", "البيان", "textarea", { value: expense?.description || "", required: false }, true]], submit: /* @__PURE__ */ __name((o) => expense ? Transactions2.updateExpense(expense.id, o) : Transactions2.addExpense(o), "submit"), after: /* @__PURE__ */ __name(() => {
@@ -16584,7 +16747,7 @@
         }, "submit") },
         costcenter: { page: "costcenters", action: costcenter ? "edit" : "add", title: costcenter ? "تعديل مركز تكلفة" : "مركز تكلفة جديد", icon: "costcenters", fields: [["name", "اسم المركز", "text", { value: costcenter?.name || "" }], ["parentId", "المركز الأب", "select", { value: costcenter?.parentId || "", required: false, items: FormDefinitionQueries.costCentersExcept(fd, costcenter?.id).map((x) => ({ value: x.id, label: `${x.no || x.id} — ${x.name}` })) }], ["budget", "الموازنة التقديرية", "number", { value: costcenter?.budget || 0, min: 0, required: false }], ["manager", "المسؤول", "text", { value: costcenter?.manager || "", required: false }], ["description", "الوصف", "textarea", { value: costcenter?.description || "", required: false }, true]], submit: /* @__PURE__ */ __name((o) => costcenter ? MasterData.updateCostCenter(costcenter.id, o) : FormDefinitionCommands.createCostCenter(fd, o), "submit") },
         tax: { page: "taxes", action: tax ? "edit" : "add", title: tax ? "تعديل كود ضريبة" : "كود ضريبة جديد", icon: "reports", fields: [["id", "الكود", "text", { value: tax?.id || "", readonly: !!tax }], ["name", "الاسم", "text", { value: tax?.name || "" }], ["rate", "النسبة %", "number", { value: tax?.rate || 0, min: 0 }], ["type", "الاستخدام", "select", { value: tax?.type || "both", items: [{ value: "sales", label: "مبيعات" }, { value: "purchase", label: "مشتريات" }, { value: "both", label: "مبيعات ومشتريات" }] }], ["inputAccount", "حساب ضريبة المدخلات", "select", { value: tax?.inputAccount || "1310", items: this.accountItems((a) => a.type === "asset") }], ["outputAccount", "حساب ضريبة المخرجات", "select", { value: tax?.outputAccount || "2300", items: this.accountItems((a) => a.type === "liability") }]], submit: /* @__PURE__ */ __name((o) => tax ? Tax2.edit(tax.id, o) : Tax2.add(o), "submit") },
-        user: { page: "users", action: user ? "edit" : "add", title: user ? "تعديل المستخدم" : "مستخدم جديد", icon: "users", asyncSubmit: true, fields: [["name", "اسم الموظف", "text", { value: user?.name || "" }], ["username", "اسم الدخول", "text", { value: user?.username || "" }], ["password", "كلمة المرور", "password", { required: !user ? true : false, hint: user ? "اتركها فارغة دون تغيير." : `لا تقل عن ${FormDefinitionQueries.passwordMin(fd)} أحرف.` }], ["role", "الدور", "select", { value: user?.role || "accountant", items: [{ value: "admin", label: "مدير نظام كامل" }, { value: "manager", label: "مدير فرع" }, { value: "accountant", label: "محاسب" }, { value: "cashier", label: "مسؤول خزينة" }, { value: "sales", label: "مبيعات وحجوزات" }, { value: "auditor", label: "مراجع داخلي" }] }], ["branchId", "الفرع الأساسي", "select", { value: user?.branchId || BranchScope2.currentId(), items: FormDefinitionQueries.activeBranches(fd).map((x) => ({ value: x.id, label: x.name })) }], ["approvalLimit", "حد اعتماد المدفوعات بالعملة الأساسية", "number", { value: user?.approvalLimit || 0, min: 0, required: false }], ["maxDiscountPct", "أقصى خصم مسموح %", "number", { value: user?.maxDiscountPct ?? (user?.role === "sales" ? 5 : 100), min: 0, max: 100, required: false }], ["viewCosts", "مشاهدة التكلفة والربحية", "select", { value: String(user?.viewCosts !== false), items: [{ value: "true", label: "مسموح" }, { value: "false", label: "غير مسموح" }] }]], submit: /* @__PURE__ */ __name(async (o) => {
+        user: { page: "users", action: user ? "edit" : "add", title: user ? "تعديل المستخدم" : "مستخدم جديد", icon: "users", asyncSubmit: true, fields: [["name", "اسم الموظف", "text", { value: user?.name || "" }], ["username", "اسم الدخول", "text", { value: user?.username || "" }], ["password", "كلمة المرور", "password", { required: !user ? true : false, hint: user ? "اتركها فارغة دون تغيير." : `لا تقل عن ${FormDefinitionQueries.passwordMin(fd)} أحرف.` }], ["role", "الدور", "select", { value: user?.role || "accountant", items: [{ value: "admin", label: "مدير نظام كامل" }, { value: "manager", label: "مدير فرع" }, { value: "accountant", label: "محاسب" }, { value: "cashier", label: "مسؤول خزينة" }, { value: "sales", label: "مبيعات وحجوزات" }, { value: "auditor", label: "مراجع داخلي" }] }], ["branchId", "الفرع الأساسي", "select", { value: user?.branchId || BranchScope2.currentId(), items: FormDefinitionQueries.activeBranches(fd).map((x) => ({ value: x.id, label: x.name })) }], ["approvalLimit", "حد اعتماد المدفوعات بالعملة الأساسية", "number", { value: user?.approvalLimit || 0, min: 0, required: false }], ["maxDiscountPct", "أقصى خصم مسموح %", "number", { value: user?.maxDiscountPct ?? (user?.role === "sales" ? 5 : 100), min: 0, max: 100, required: false }], ["viewCosts", "مشاهدة التكلفة والربحية", "select", { value: String(user?.viewCosts ?? ["admin", "manager", "accountant", "cashier", "auditor"].includes(user?.role || "accountant")), items: [{ value: "true", label: "مسموح" }, { value: "false", label: "غير مسموح" }] }]], submit: /* @__PURE__ */ __name(async (o) => {
           if (user) {
             MasterData.updateUser(user.id, o);
             user.branchId = o.branchId || user.branchId;
@@ -17426,7 +17589,7 @@
       return UmrahCore_N(amount) * r;
     },
     budget(programId) {
-      const lines = UmrahCore_Ops.scoped("programCosts").filter((x) => x.programId === programId && x.active !== false), fixed = lines.filter((x) => x.mode !== "perPax").reduce((s, x) => s + this.toBase(x.amount, x.currency, x.fxToBase), 0), perPax = lines.filter((x) => x.mode === "perPax").reduce((s, x) => s + this.toBase(x.amount, x.currency, x.fxToBase), 0), p = UmrahCore_Ops.program(programId), capacity = UmrahCore_N(p?.capacity), totalAtCapacity = fixed + perPax * capacity, costPerPax = capacity ? totalAtCapacity / capacity : 0, avgSell = UmrahCore_N(p?.pricing?.quad) || UmrahCore_N(p?.pricing?.triple) || UmrahCore_N(p?.pricing?.double) || 0, avgSellBase = UmrahCore_Bridge2.convert(avgSell, p?.currency || UmrahCore_Bridge2.baseCurrency(), UmrahCore_Bridge2.baseCurrency(), p?.departureDate || UmrahCore_today()), marginPerPax = avgSellBase - costPerPax, breakEven = avgSellBase > perPax ? Math.ceil(fixed / (avgSellBase - perPax)) : 0;
+      const lines = UmrahCore_Ops.scoped("programCosts").filter((x) => x.programId === programId && x.active !== false), fixed = lines.filter((x) => x.mode !== "perPax").reduce((s, x) => s + this.toBase(x.amount, x.currency, x.fxToBase), 0), perPax = lines.filter((x) => x.mode === "perPax").reduce((s, x) => s + this.toBase(x.amount, x.currency, x.fxToBase), 0), p = UmrahCore_Ops.program(programId), capacity = UmrahCore_N(p?.capacity), totalAtCapacity = fixed + perPax * capacity, costPerPax = capacity ? totalAtCapacity / capacity : 0, avgSell = UmrahCore_N(p?.pricing?.quad) || UmrahCore_N(p?.pricing?.triple) || UmrahCore_N(p?.pricing?.double) || UmrahCore_N(p?.pricing?.single) || UmrahCore_N(p?.pricing?.quint) || 0, avgSellBase = UmrahCore_Bridge2.convert(avgSell, p?.currency || UmrahCore_Bridge2.baseCurrency(), UmrahCore_Bridge2.baseCurrency(), p?.departureDate || UmrahCore_today()), marginPerPax = avgSellBase - costPerPax, breakEven = avgSellBase > perPax ? Math.ceil(fixed / (avgSellBase - perPax)) : 0;
       return { lines, fixed, perPax, totalAtCapacity, costPerPax, avgSell: avgSellBase, marginPerPax, breakEven };
     },
     add(o, automated = false) {
@@ -22420,15 +22583,15 @@
     programs() {
       const canCost = UmrahCore_Bridge2.canViewCosts() && UmrahCore_Bridge2.can("umrah.costing", "view"), allRows = UmrahCore_Ops2.scoped("programs"), modeRows = UmrahCore_filterHistory("programs", allRows), all = UI5.applyListFilter("umrah-programs", modeRows, { open: /* @__PURE__ */ __name((p) => p.status === "open", "open"), operating: /* @__PURE__ */ __name((p) => ["salesClosed", "operating", "traveling"].includes(p.status), "operating"), attention: /* @__PURE__ */ __name((p) => !["cancelled", "closed"].includes(p.status) && UmrahCore_Ops2.programReadiness(p).score < 100, "attention"), history: /* @__PURE__ */ __name((p) => ["cancelled", "closed"].includes(p.status), "history") }), ps = all, rows = ps.map((p) => {
         const used = UmrahCore_Ops2.reservedPersons(p.id), r = UmrahCore_Ops2.programReadiness(p), c = canCost ? UmrahCore_Cost.budget(p.id) : null, seg = UmrahCore_Ops2.segments(p.id).length;
-        return `<tr><td><b>${UmrahCore_esc(p.no)}</b><div class="muted">${UmrahCore_esc(p.groupNo || "-")}</div></td><td><span class="badge ${p.programType === "hajj" ? "purple" : "blue"}">${UmrahCore_programTypeLabel(p.programType)}</span><div><b>${UmrahCore_esc(UmrahCore_programDisplay(p))}</b></div><div class="muted">${UmrahCore_esc(UmrahCore_Ops2.season(p.seasonId)?.name || "-")}</div></td><td>${p.departureDate}<div class="muted">${p.durationDays} أيام</div></td><td>${used}/${p.capacity}<div class="progress mt-4"><i style="width:${Math.min(100, p.capacity ? used / p.capacity * 100 : 0)}%"></i></div></td><td>${seg} محطة</td><td><span class="money-fit money-fit-cell">${canCost ? UmrahCore_money(c.costPerPax, UmrahCore_DB2.data.settings.baseCurrency) : "••••"}</span><div class="muted">${canCost ? "تكلفة تقديرية/فرد" : "حسب الصلاحية"}</div></td><td><span class="badge ${UmrahCore_tone(p.status)}">${UmrahCore_programLabel(p.status)}</span><div class="muted">جاهزية ${r.score}%</div></td><td><div class="quick-actions"><button class="btn small soft" data-program-overview="${UmrahCore_esc(p.id)}">فتح</button><button class="btn small program-summary-btn" data-program-summary="${UmrahCore_esc(p.id)}">ملخص</button>${ActionPolicy.canEdit("umrahProgram", p) && UmrahCore_Bridge2.can("umrah.programs", "edit") ? `<button class="btn small ghost" data-umrah-form-call="program" data-umrah-form-id="${UmrahCore_esc(p.id)}">تعديل</button>` : ""}${UmrahCore_Bridge2.can("umrah.programs", "delete") && ["planning", "contracting", "pricing", "cancelled"].includes(p.status) ? DeleteCenter.button("umrahProgram", p.id, "مسح") : ""}${p.status === "planning" ? `<button class="btn small blue" data-program-id="${UmrahCore_esc(p.id)}" data-program-status="contracting">تعاقدات</button>` : ""}${["planning", "contracting", "pricing"].includes(p.status) ? `<button class="btn small success" data-program-id="${UmrahCore_esc(p.id)}" data-program-status="open">فتح البيع</button>` : ""}${p.status === "open" ? `<button class="btn small warn" data-program-id="${UmrahCore_esc(p.id)}" data-program-status="salesClosed">غلق البيع</button>` : ""}${["planning", "contracting", "pricing", "open", "salesClosed", "operating"].includes(p.status) && UmrahCore_Bridge2.can("umrah.programs", "approve") ? `<button class="btn small danger" data-umrah-program-action="cancel" data-umrah-program-id="${UmrahCore_esc(p.id)}">إلغاء</button>` : ""}${p.status === "returned" && UmrahCore_Bridge2.can("umrah.programs", "approve") ? `<button class="btn small success" data-umrah-program-action="close" data-umrah-program-id="${UmrahCore_esc(p.id)}">إغلاق البرنامج</button>` : ""}</div></td></tr>`;
+        return `<tr><td><b>${UmrahCore_esc(p.no)}</b><div class="muted">${UmrahCore_esc(p.groupNo || "-")}</div></td><td><span class="badge ${p.programType === "hajj" ? "purple" : "blue"}">${UmrahCore_programTypeLabel(p.programType)}</span><div><b>${UmrahCore_esc(UmrahCore_programDisplay(p))}</b></div><div class="muted">${UmrahCore_esc(UmrahCore_Ops2.season(p.seasonId)?.name || "-")}</div></td><td>${p.departureDate}<div class="muted">${p.durationDays} أيام</div></td><td>${used}/${p.capacity}<div class="progress mt-4"><i style="width:${Math.min(100, p.capacity ? used / p.capacity * 100 : 0)}%"></i></div></td><td>${seg} محطة</td><td><span class="money-fit money-fit-cell">${canCost ? UmrahCore_money(c.costPerPax, UmrahCore_DB2.data.settings.baseCurrency) : "••••"}</span><div class="muted">${canCost ? "تكلفة تقديرية/فرد" : "حسب الصلاحية"}</div></td><td><span class="badge ${UmrahCore_tone(p.status)}">${UmrahCore_programLabel(p.status)}</span><div class="muted">جاهزية ${r.score}%</div></td><td><div class="quick-actions"><button class="btn small soft" data-program-overview="${UmrahCore_esc(p.id)}">ملف البرنامج</button>${canCost ? `<button class="btn small ghost" data-program-overview="${UmrahCore_esc(p.id)}" data-program-overview-mode="cost">التكلفة</button>` : ""}<button class="btn small program-summary-btn" data-program-summary="${UmrahCore_esc(p.id)}">ملخص</button>${ActionPolicy.canEdit("umrahProgram", p) && UmrahCore_Bridge2.can("umrah.programs", "edit") ? `<button class="btn small ghost" data-umrah-form-call="program" data-umrah-form-id="${UmrahCore_esc(p.id)}">تعديل</button>` : ""}${UmrahCore_Bridge2.can("umrah.programs", "delete") && ["planning", "contracting", "pricing", "cancelled"].includes(p.status) ? DeleteCenter.button("umrahProgram", p.id, "مسح") : ""}${p.status === "planning" ? `<button class="btn small blue" data-program-id="${UmrahCore_esc(p.id)}" data-program-status="contracting">تعاقدات</button>` : ""}${["planning", "contracting", "pricing"].includes(p.status) ? `<button class="btn small success" data-program-id="${UmrahCore_esc(p.id)}" data-program-status="open">فتح البيع</button>` : ""}${p.status === "open" ? `<button class="btn small warn" data-program-id="${UmrahCore_esc(p.id)}" data-program-status="salesClosed">غلق البيع</button>` : ""}${["planning", "contracting", "pricing", "open", "salesClosed", "operating"].includes(p.status) && UmrahCore_Bridge2.can("umrah.programs", "approve") ? `<button class="btn small danger" data-umrah-program-action="cancel" data-umrah-program-id="${UmrahCore_esc(p.id)}">إلغاء</button>` : ""}${p.status === "returned" && UmrahCore_Bridge2.can("umrah.programs", "approve") ? `<button class="btn small success" data-umrah-program-action="close" data-umrah-program-id="${UmrahCore_esc(p.id)}">إغلاق البرنامج</button>` : ""}</div></td></tr>`;
       }), more = "";
-      return UmrahCore_UI2.head("برامج الحج والعمرة", "كل خدمات البرنامج في مسار واحد: إقامة وطيران ونقل وزيارات وخدمات، مع وضع بسيط للمستخدم ووضع متقدم عند الحاجة.", `<button class="btn primary" data-umrah-program-wizard-start="1">+ برنامج جديد</button>`) + UmrahCore_historyToolbar("programs", allRows) + UI5.smartFilterStrip("umrah-programs", [{ key: "all", label: "كل ما في العرض", value: modeRows.length, note: "حسب تبويب الحالي / السابق", cls: "info", ic: "programs" }, { key: "open", label: "مفتوح للبيع", value: modeRows.filter((p) => p.status === "open").length, note: "يقبل حجوزات جديدة", cls: "good", ic: "check" }, { key: "operating", label: "قيد التشغيل", value: modeRows.filter((p) => ["salesClosed", "operating", "traveling"].includes(p.status)).length, note: "إغلاق بيع / تشغيل / سفر", cls: "purple", ic: "clock" }, { key: "attention", label: "يحتاج متابعة", value: modeRows.filter((p) => !["cancelled", "closed"].includes(p.status) && UmrahCore_Ops2.programReadiness(p).score < 100).length, note: "جاهزية أقل من 100%", cls: "warn", ic: "warning" }, { key: "history", label: "ملغي / مغلق", value: modeRows.filter((p) => ["cancelled", "closed"].includes(p.status)).length, note: "للمراجعة فقط", cls: "bad", ic: "archive" }]) + UmrahCore_UI2.table(["الكود", "البرنامج", "السفر", "الإشغال", "المسار", "التكلفة", "الحالة", "إجراءات"], rows) + more;
+      return UmrahCore_UI2.head("برامج الحج والعمرة", "", UmrahCore_Bridge2.can("umrah.programs", "add") ? `<button class="btn primary" data-umrah-form-call="program">+ برنامج جديد</button><button class="btn ghost" data-umrah-program-wizard-start="1">إعداد برنامج بالتعاقدات</button>` : "") + UmrahCore_historyToolbar("programs", allRows) + UI5.smartFilterStrip("umrah-programs", [{ key: "all", label: "كل ما في العرض", value: modeRows.length, note: "حسب تبويب الحالي / السابق", cls: "info", ic: "programs" }, { key: "open", label: "مفتوح للبيع", value: modeRows.filter((p) => p.status === "open").length, note: "يقبل حجوزات جديدة", cls: "good", ic: "check" }, { key: "operating", label: "قيد التشغيل", value: modeRows.filter((p) => ["salesClosed", "operating", "traveling"].includes(p.status)).length, note: "إغلاق بيع / تشغيل / سفر", cls: "purple", ic: "clock" }, { key: "attention", label: "يحتاج متابعة", value: modeRows.filter((p) => !["cancelled", "closed"].includes(p.status) && UmrahCore_Ops2.programReadiness(p).score < 100).length, note: "جاهزية أقل من 100%", cls: "warn", ic: "warning" }, { key: "history", label: "ملغي / مغلق", value: modeRows.filter((p) => ["cancelled", "closed"].includes(p.status)).length, note: "للمراجعة فقط", cls: "bad", ic: "archive" }]) + UmrahCore_UI2.table(["الكود", "البرنامج", "السفر", "الإشغال", "المسار", "التكلفة", "الحالة", "إجراءات"], rows) + more;
     },
     costing() {
       const ps = UmrahCore_Ops2.scoped("programs").filter((p) => p.status !== "cancelled");
       return `${UmrahCore_UI2.head("التكلفة والتسعير", "الميزانية التقديرية قبل البيع ومقارنتها بالتكلفة الفعلية المسجلة في المالية.")}${ps.map((p) => {
         const c = UmrahCore_Cost.budget(p.id), act = UmrahCore_Bridge2.actualProgramCost(p.id);
-        return `<div class="card mb-12"><div class="section-head"><div><h2>${UmrahCore_esc(p.name)}</h2><p>${UmrahCore_esc(p.no)} • ${p.capacity} فرد • العملة الأساسية ${UmrahCore_DB2.data.settings.baseCurrency}</p></div><div class="quick-actions"><button class="btn small primary" data-umrah-form-call="cost" data-umrah-form-id="${UmrahCore_esc(p.id)}">+ بند تكلفة</button><button class="btn small ghost" data-program-overview="${UmrahCore_esc(p.id)}" data-program-overview-mode="cost">التفاصيل</button></div></div><div class="mini-stats"><div class="mini-stat"><b class="money-fit">${UmrahCore_money(c.fixed, UmrahCore_DB2.data.settings.baseCurrency)}</b><small>تكلفة ثابتة</small></div><div class="mini-stat"><b class="money-fit">${UmrahCore_money(c.perPax, UmrahCore_DB2.data.settings.baseCurrency)}</b><small>متغيرة لكل فرد</small></div><div class="mini-stat"><b class="money-fit">${UmrahCore_money(c.costPerPax, UmrahCore_DB2.data.settings.baseCurrency)}</b><small>تكلفة متوقعة/فرد</small></div><div class="mini-stat"><b>${c.breakEven || "-"}</b><small>نقطة التعادل أفراد</small></div></div><div class="info-row"><div><b>سعر البيع المرجعي</b><small>الرباعي أو أقرب فئة متاحة</small></div><span>${UmrahCore_money(c.avgSell, p.currency)}</span></div><div class="info-row"><div><b>هامش متوقع للفرد</b></div><span class="badge ${c.marginPerPax >= 0 ? "green" : "red"}">${UmrahCore_money(c.marginPerPax, p.currency)}</span></div><div class="info-row"><div><b>التكلفة الفعلية من النظام المركزي</b><small>من القيود والمستندات المالية المرتبطة</small></div><span>${act == null ? "من النظام الرئيسي" : UmrahCore_money(act, UmrahCore_DB2.data.settings.baseCurrency)}</span></div></div>`;
+        return `<div class="card mb-12"><div class="section-head"><div><h2>${UmrahCore_esc(p.name)}</h2><p>${UmrahCore_esc(p.no)} • ${p.capacity} فرد • العملة الأساسية ${UmrahCore_DB2.data.settings.baseCurrency}</p></div><div class="quick-actions"><button class="btn small primary" data-umrah-form-call="cost" data-umrah-form-id="${UmrahCore_esc(p.id)}">+ بند تكلفة</button><button class="btn small ghost" data-program-overview="${UmrahCore_esc(p.id)}" data-program-overview-mode="cost">التفاصيل</button></div></div><div class="mini-stats"><div class="mini-stat"><b class="money-fit">${UmrahCore_money(c.fixed, UmrahCore_DB2.data.settings.baseCurrency)}</b><small>تكلفة ثابتة</small></div><div class="mini-stat"><b class="money-fit">${UmrahCore_money(c.perPax, UmrahCore_DB2.data.settings.baseCurrency)}</b><small>متغيرة لكل فرد</small></div><div class="mini-stat"><b class="money-fit">${UmrahCore_money(c.costPerPax, UmrahCore_DB2.data.settings.baseCurrency)}</b><small>تكلفة متوقعة/فرد</small></div><div class="mini-stat"><b>${c.breakEven || "-"}</b><small>نقطة التعادل أفراد</small></div></div><div class="info-row"><div><b>سعر البيع المرجعي</b><small>الرباعي أو أقرب فئة متاحة</small></div><span>${UmrahCore_money(c.avgSell, UmrahCore_DB2.data.settings.baseCurrency)}</span></div><div class="info-row"><div><b>هامش متوقع للفرد</b></div><span class="badge ${c.marginPerPax >= 0 ? "green" : "red"}">${UmrahCore_money(c.marginPerPax, UmrahCore_DB2.data.settings.baseCurrency)}</span></div><div class="info-row"><div><b>التكلفة الفعلية من النظام المركزي</b><small>من القيود والمستندات المالية المرتبطة</small></div><span>${act == null ? "من النظام الرئيسي" : UmrahCore_money(act, UmrahCore_DB2.data.settings.baseCurrency)}</span></div></div>`;
       }).join("") || '<div class="card empty">لا توجد برامج</div>'}`;
     },
     procurement() {
@@ -22445,12 +22608,12 @@
     bookings() {
       const all = UmrahCore_Ops2.scoped("bookings"), modeRows = UmrahCore_filterHistory("bookings", all), duePred = /* @__PURE__ */ __name((b) => {
         const f = UmrahCore_Bridge2.financeSnapshot(b) || {};
-        return UmrahCore_N(b.total) > UmrahCore_N(f.paid) + 9e-3 && !["cancelled", "expired", "refunded", "noShow"].includes(b.status);
-      }, "duePred"), workPred = /* @__PURE__ */ __name((b) => ["confirmed", "partiallyPaid", "fullyPaid", "docsPending", "ready", "checkedIn", "traveling"].includes(b.status), "workPred"), filtered = UI5.applyListFilter("umrah-bookings", modeRows, { hold: /* @__PURE__ */ __name((b) => b.status === "hold", "hold"), work: workPred, due: duePred, attention: /* @__PURE__ */ __name((b) => !["cancelled", "closed", "returned", "expired", "refunded", "noShow"].includes(b.status) && UmrahCore_Ops2.bookingReadiness(b).score < 100, "attention"), history: /* @__PURE__ */ __name((b) => ["cancelled", "closed", "returned", "expired", "refunded", "noShow"].includes(b.status), "history") }), rows = filtered.map((b) => {
-        const p = UmrahCore_Ops2.program(b.programId), r = UmrahCore_Ops2.bookingReadiness(b), f = UmrahCore_Bridge2.financeSnapshot(b);
-        return `<tr><td><b>${UmrahCore_esc(b.no)}</b><div class="muted">${b.date}</div></td><td><b>${UmrahCore_esc(b.customerSnapshot?.name || "-")}</b><div class="muted">${UmrahCore_esc(b.customerSnapshot?.phone || "")}</div></td><td>${UmrahCore_esc(p ? UmrahCore_programDisplay(p) : "-")}<div class="muted text-sm">${UmrahCore_esc(p?.departureDate || "")}</div></td><td>${b.persons}<div class="muted">${UmrahCore_roomLabel(b.primaryRoomType)}</div></td><td>${f.paid != null ? UmrahCore_money(Math.max(0, UmrahCore_N(b.total) - UmrahCore_N(f.paid)), f.currency || b.currency) : '<span class="muted">راجع المالية</span>'}</td><td><span class="badge ${UmrahCore_tone(b.status)}">${UmrahCore_bookingLabel(b.status)}</span>${b.status === "hold" && b.holdUntil ? `<div class="muted">حتى ${new Date(b.holdUntil).toLocaleString("ar-EG")}</div>` : ""}${b.status === "cancelRequested" ? `<div class="muted">${UmrahCore_esc(b.cancelBlockReason || "بانتظار إتمام التسوية المالية")}</div>` : ""}</td><td>${r.score}%<div class="progress ${r.score < 100 ? "warn" : ""} mt-4"><i style="width:${r.score}%"></i></div></td><td><div class="quick-actions"><button class="btn small soft" data-umrah-booking-action="overview" data-umrah-booking-id="${UmrahCore_esc(b.id)}">فتح الملف</button><details class="action-menu"><summary class="btn small ghost">المزيد</summary><button class="btn small ghost" data-umrah-print="bookingConfirmation" data-umrah-print-id="${UmrahCore_esc(b.id)}">تأكيد الحجز PDF</button>${["inquiry", "quotation", "hold", "waitlist"].includes(b.status) ? `<button class="btn small ghost" data-umrah-form-call="booking" data-umrah-form-id="${UmrahCore_esc(b.id)}">تعديل</button><button class="btn small success" data-umrah-booking-action="confirm" data-umrah-booking-id="${UmrahCore_esc(b.id)}">تأكيد</button>${UmrahCore_Bridge2.can("umrah.bookings", "delete") ? DeleteCenter.button("umrahBooking", b.id) : ""}` : ""}${!["cancelled", "closed", "refunded", "expired", "noShow", "cancelRequested", "traveling", "returned"].includes(b.status) && UmrahCore_Bridge2.can("umrah.bookings", "void") ? `<button class="btn small danger" data-umrah-booking-action="cancel" data-umrah-booking-id="${UmrahCore_esc(b.id)}">إلغاء</button>` : ""}${b.status === "cancelRequested" && UmrahCore_Bridge2.can("umrah.bookings", "void") ? `<button class="btn small ghost" data-ui-page="settlements">التسوية المالية</button><button class="btn small warn" data-umrah-booking-action="completeCancel" data-umrah-booking-id="${UmrahCore_esc(b.id)}">إعادة فحص وإتمام الإلغاء</button>` : ""}</details></div></td></tr>`;
+        return f.invoiceId && UmrahCore_N(f.remaining) > 9e-3 && !["cancelled", "expired", "refunded", "noShow"].includes(b.status);
+      }, "duePred"), workPred = /* @__PURE__ */ __name((b) => ["confirmed", "partiallyPaid", "fullyPaid", "docsPending", "ready", "checkedIn", "traveling"].includes(b.status), "workPred"), filtered = UI5.applyListFilter("umrah-bookings", modeRows, { hold: /* @__PURE__ */ __name((b) => b.status === "hold", "hold"), work: workPred, due: duePred, history: /* @__PURE__ */ __name((b) => ["cancelled", "closed", "returned", "expired", "refunded", "noShow"].includes(b.status), "history") }), rows = filtered.map((b) => {
+        const p = UmrahCore_Ops2.program(b.programId), f = UmrahCore_Bridge2.financeSnapshot(b);
+        return `<tr><td><b>${UmrahCore_esc(b.no)}</b><div class="muted">${b.date}</div></td><td><b>${UmrahCore_esc(b.customerSnapshot?.name || "-")}</b><div class="muted">${UmrahCore_esc(b.customerSnapshot?.phone || "")}</div></td><td>${UmrahCore_esc(p ? UmrahCore_programDisplay(p) : "-")}<div class="muted text-sm">${UmrahCore_esc(p?.departureDate || "")}</div></td><td>${b.persons}<div class="muted">${UmrahCore_roomLabel(b.primaryRoomType)}</div></td><td>${f.invoiceId ? UmrahCore_money(f.remaining, f.currency || b.currency) : '<span class="muted">بدون فاتورة</span>'}</td><td><span class="badge ${UmrahCore_tone(b.status)}">${UmrahCore_bookingLabel(b.status)}</span>${b.status === "hold" && b.holdUntil ? `<div class="muted">حتى ${new Date(b.holdUntil).toLocaleString("ar-EG")}</div>` : ""}${b.status === "cancelRequested" ? `<div class="muted">${UmrahCore_esc(b.cancelBlockReason || "بانتظار إتمام التسوية المالية")}</div>` : ""}</td><td><div class="quick-actions"><button class="btn small soft" data-umrah-booking-action="overview" data-umrah-booking-id="${UmrahCore_esc(b.id)}">فتح الملف</button><details class="action-menu"><summary class="btn small ghost">المزيد</summary><button class="btn small ghost" data-umrah-print="bookingConfirmation" data-umrah-print-id="${UmrahCore_esc(b.id)}">تأكيد الحجز PDF</button>${["inquiry", "quotation", "hold", "waitlist"].includes(b.status) ? `<button class="btn small ghost" data-umrah-form-call="booking" data-umrah-form-id="${UmrahCore_esc(b.id)}">تعديل</button><button class="btn small success" data-umrah-booking-action="confirm" data-umrah-booking-id="${UmrahCore_esc(b.id)}">تأكيد</button>${UmrahCore_Bridge2.can("umrah.bookings", "delete") ? DeleteCenter.button("umrahBooking", b.id) : ""}` : ""}${!["cancelled", "closed", "refunded", "expired", "noShow", "cancelRequested", "traveling", "returned"].includes(b.status) && UmrahCore_Bridge2.can("umrah.bookings", "void") ? `<button class="btn small danger" data-umrah-booking-action="cancel" data-umrah-booking-id="${UmrahCore_esc(b.id)}">إلغاء</button>` : ""}${b.status === "cancelRequested" && UmrahCore_Bridge2.can("umrah.bookings", "void") ? `<button class="btn small ghost" data-ui-page="settlements">التسوية المالية</button><button class="btn small warn" data-umrah-booking-action="completeCancel" data-umrah-booking-id="${UmrahCore_esc(b.id)}">إعادة فحص وإتمام الإلغاء</button>` : ""}</details></div></td></tr>`;
       });
-      return UmrahCore_UI2.head("مركز الحجوزات", "دورة الحجز من الاستفسار وعرض السعر والحجز المؤقت والانتظار حتى السفر والعودة.", `<button class="btn primary" data-umrah-wizard-start="1">✦ إنشاء حجز حج/عمرة</button><button class="btn ghost" data-umrah-form-call="booking">إدخال متقدم</button>`) + UmrahCore_historyToolbar("bookings", all) + UI5.smartFilterStrip("umrah-bookings", [{ key: "all", label: "كل الحجوزات المعروضة", value: modeRows.length, note: "حسب تبويب السجل", cls: "info", ic: "bookings" }, { key: "hold", label: "حجز مؤقت", value: modeRows.filter((b) => b.status === "hold").length, note: "له مهلة انتهاء", cls: "warn", ic: "clock" }, { key: "work", label: "قيد العمل", value: modeRows.filter(workPred).length, note: "مؤكد حتى السفر", cls: "good", ic: "check" }, { key: "due", label: "عليه متبقي", value: modeRows.filter(duePred).length, note: "يحتاج تحصيل", cls: "bad", ic: "wallet" }, { key: "attention", label: "ناقص الجاهزية", value: modeRows.filter((b) => !["cancelled", "closed", "returned", "expired", "refunded", "noShow"].includes(b.status) && UmrahCore_Ops2.bookingReadiness(b).score < 100).length, note: "جاهزية أقل من 100%", cls: "warn", ic: "warning" }, { key: "history", label: "منتهي / ملغي", value: modeRows.filter((b) => ["cancelled", "closed", "returned", "expired", "refunded", "noShow"].includes(b.status)).length, note: "سجل تاريخي", cls: "purple", ic: "archive" }]) + UmrahCore_UI2.table(["الحجز", "العميل", "البرنامج", "الأفراد", "المتبقي", "الحالة", "الجاهزية", "إجراءات"], rows);
+      return UmrahCore_UI2.head("مركز الحجوزات", "", `<button class="btn primary" data-umrah-wizard-start="1">+ حجز جديد</button><button class="btn ghost" data-umrah-form-call="booking">إدخال متقدم</button>`) + UmrahCore_historyToolbar("bookings", all) + UI5.smartFilterStrip("umrah-bookings", [{ key: "all", label: "كل الحجوزات المعروضة", value: modeRows.length, note: "حسب تبويب السجل", cls: "info", ic: "bookings" }, { key: "hold", label: "حجز مؤقت", value: modeRows.filter((b) => b.status === "hold").length, note: "له مهلة انتهاء", cls: "warn", ic: "clock" }, { key: "work", label: "قيد العمل", value: modeRows.filter(workPred).length, note: "مؤكد حتى السفر", cls: "good", ic: "check" }, { key: "due", label: "عليه متبقي", value: modeRows.filter(duePred).length, note: "يحتاج تحصيل", cls: "bad", ic: "wallet" }, { key: "history", label: "منتهي / ملغي", value: modeRows.filter((b) => ["cancelled", "closed", "returned", "expired", "refunded", "noShow"].includes(b.status)).length, note: "سجل تاريخي", cls: "purple", ic: "archive" }]) + UmrahCore_UI2.table(["الحجز", "العميل", "البرنامج", "الأفراد", "المتبقي", "الحالة", "إجراءات"], rows);
     },
     travelers() {
       const all = UmrahCore_Ops2.scoped("travelers"), modeRows = UmrahCore_filterHistory("travelers", all), duplicateIds = UmrahCore_duplicateTravelerIds(), passportPred = /* @__PURE__ */ __name((t) => !UmrahCore_S(t.passportNo).trim(), "passportPred"), visaPred = /* @__PURE__ */ __name((t) => t.visaStatus !== "issued", "visaPred"), ticketPred = /* @__PURE__ */ __name((t) => t.ticketStatus !== "issued", "ticketPred"), readyPred = /* @__PURE__ */ __name((t) => UmrahCore_Ops2.travelerReadiness(t).score === 100, "readyPred"), duplicatePred = /* @__PURE__ */ __name((t) => duplicateIds.has(t.id), "duplicatePred"), filtered = UI5.applyListFilter("umrah-travelers", modeRows, { passport: passportPred, visa: visaPred, ticket: ticketPred, ready: readyPred, duplicate: duplicatePred }), rows = filtered.map((t) => {
@@ -22664,11 +22827,17 @@
         return UmrahCore_UI2.toast("البرنامج غير موجود");
       if (p && !ActionPolicy.canEdit("umrahProgram", p)) return UmrahCore_UI2.toast(ActionPolicy.reason("umrahProgram", p), "warning");
       const req = UmrahCore_Ops2.programRequirements(p || { programType: "umrah" }), team = p?.team || {}, ck = /* @__PURE__ */ __name((k) => req[k] ? "checked" : "", "ck");
-      const body = `<div class="form-section"><h3>1) البيانات الأساسية</h3><div class="form-grid three"><div class="field"><label>نوع البرنامج</label><select name="programType"><option value="umrah" ${p?.programType !== "hajj" ? "selected" : ""}>عمرة</option><option value="hajj" ${p?.programType === "hajj" ? "selected" : ""}>حج</option></select></div><div class="field"><label>اسم البرنامج</label><input name="name" value="${UmrahCore_esc(p?.name || "")}" required></div><div class="field"><label>الموسم</label><select name="seasonId">${UmrahCore_entityOptions2(UmrahCore_Ops2.scoped("seasons"), p?.seasonId || "")}</select></div><div class="field"><label>رقم المجموعة</label><input name="groupNo" value="${UmrahCore_esc(p?.groupNo || "")}"></div><div class="field"><label>وصف المجموعة</label><input name="groupDescription" value="${UmrahCore_esc(p?.groupDescription || "")}"></div><div class="field"><label>السفر</label><input name="departureDate" type="date" value="${p?.departureDate || UmrahCore_monthsAdd(UmrahCore_today(), 1)}" required></div><div class="field"><label>العودة</label><input name="returnDate" type="date" value="${p?.returnDate || UmrahCore_dateAdd(UmrahCore_monthsAdd(UmrahCore_today(), 1), 9)}" required></div><div class="field"><label>آخر موعد للبيع</label><input name="salesCloseDate" type="date" value="${p?.salesCloseDate || ""}"></div><div class="field"><label>السعة</label><input name="capacity" type="number" min="1" value="${p?.capacity || 45}"></div><div class="field"><label>العملة</label><select name="currency">${UmrahCore_currencyOptions2(p?.currency || UmrahCore_DB2.data.settings.defaultCurrency)}</select></div><div class="field"><label>مركز التكلفة</label><select name="costCenterId">${UmrahCore_entityOptions2(UmrahCore_Bridge2.costCenters(), p?.costCenterId || "")}</select></div><div class="field"><label>خزنة/حساب التحصيل الافتراضي</label><select name="defaultTreasuryId"><option value="">اختيار تلقائي حسب العملة</option>${UmrahCore_treasuryOptions2(p?.currency || UmrahCore_DB2.data.settings.defaultCurrency, p?.defaultTreasuryId || "")}</select><small>إن لم تحددها سيختار النظام خزنة نشطة بنفس عملة البرنامج.</small></div><div class="field"><label>مدة الحجز المؤقت — ساعة</label><input name="holdHours" type="number" min="1" value="${p?.holdHours || UmrahCore_DB2.data.settings.holdHours}"></div><div class="field"><label>الحد الأدنى للعربون</label><input name="depositMin" type="number" min="0" value="${p?.depositMin || 0}"></div></div></div>
-        <div class="form-section"><h3>2) مكونات الباقة المطلوبة</h3><div class="info-note mb-10">حدد ما تبيعه هذه الباقة فعلًا. الجاهزية والمهام لن تطلب خدمة غير موجودة في الباقة.</div><input type="hidden" name="requirementsConfigured" value="1"><div class="module-check-grid">${[["hotel", "الإقامة"], ["flight", "الطيران"], ["transport", "النقل"], ["visa", "التأشيرة"], ["meal", "الإعاشة"], ["visit", "الزيارات"], ["guide", "مشرف / مرشد"], ["rawda", "الروضة"], ["insurance", "التأمين"], ["health", "متطلبات صحية"], ["camp", "المخيم / المشاعر"], ["permit", "التصاريح / نسك"]].map(([k, l]) => `<label class="module-check"><input type="checkbox" name="req${k[0].toUpperCase() + k.slice(1)}" value="yes" ${ck(k)}> ${l}</label>`).join("")}</div><small>برامج الحج الجديدة تقترح المخيم والتصاريح تلقائيًا عند الإنشاء من المعالج، ويمكن تعديل متطلبات أي برنامج قبل بدء التشغيل.</small></div>
-        <div class="form-section"><h3>3) فريق تشغيل الفوج</h3><div class="form-grid three"><div class="field"><label>مسؤول التشغيل</label><input name="operationsManager" value="${UmrahCore_esc(team.operationsManager || "")}"></div><div class="field"><label>هاتف مسؤول التشغيل</label><input name="operationsPhone" value="${UmrahCore_esc(team.operationsPhone || "")}"></div><div class="field"><label>قائد المجموعة</label><input name="groupLeader" value="${UmrahCore_esc(team.groupLeader || "")}"></div><div class="field"><label>هاتف قائد المجموعة</label><input name="groupLeaderPhone" value="${UmrahCore_esc(team.groupLeaderPhone || "")}"></div><div class="field"><label>المشرف / المرشد</label><input name="guideName" value="${UmrahCore_esc(team.guideName || "")}"></div><div class="field"><label>هاتف المشرف / المرشد</label><input name="guidePhone" value="${UmrahCore_esc(team.guidePhone || "")}"></div></div></div>
-        <div class="form-section"><h3>4) أسعار البيع للفرد</h3><div class="form-grid three">${[["priceSingle", "فردي", "single"], ["priceDouble", "ثنائي", "double"], ["priceTriple", "ثلاثي", "triple"], ["priceQuad", "رباعي", "quad"], ["priceQuint", "خماسي", "quint"], ["childBed", "طفل بسرير", "childBed"], ["childNoBed", "طفل بدون سرير", "childNoBed"], ["infant", "رضيع", "infant"]].map(([n, l, k]) => `<div class="field"><label>${l}</label><input name="${n}" type="number" min="0" value="${UmrahCore_N(p?.pricing?.[k])}"></div>`).join("")}</div></div><div class="field full"><label>سياسة إلغاء العميل للبرنامج</label><textarea name="customerCancellationPolicy" placeholder="مثال: حتى تاريخ ... بدون رسوم، بعد ذلك ...">${UmrahCore_esc(p?.customerCancellationPolicy || "")}</textarea></div><div class="field full"><label>ملاحظات تشغيلية</label><textarea name="notes">${UmrahCore_esc(p?.notes || "")}</textarea></div>`;
-      this.open(p ? "تعديل برنامج الحج/العمرة" : "برنامج حج/عمرة جديد", "البرنامج أصبح مركز العملية: الباقة، التشغيل، التسعير، الموردون والمحاسبة.", body, (fd) => p ? UmrahCore_Ops2.updateProgram(p.id, Object.fromEntries(fd)) : UmrahCore_Ops2.createProgram(Object.fromEntries(fd)));
+      const body = `
+        <div class="form-grid three"><div class="field"><label>اسم البرنامج</label><input name="name" value="${UmrahCore_esc(p?.name || "")}" required></div><div class="field"><label>نوع البرنامج</label><select name="programType"><option value="umrah" ${p?.programType !== "hajj" ? "selected" : ""}>عمرة</option><option value="hajj" ${p?.programType === "hajj" ? "selected" : ""}>حج</option></select></div><div class="field"><label>السفر</label><input name="departureDate" type="date" value="${p?.departureDate || UmrahCore_monthsAdd(UmrahCore_today(), 1)}" required></div><div class="field"><label>العودة</label><input name="returnDate" type="date" value="${p?.returnDate || UmrahCore_dateAdd(UmrahCore_monthsAdd(UmrahCore_today(), 1), 9)}" required></div><div class="field"><label>السعة</label><input name="capacity" type="number" min="1" value="${p?.capacity || 45}"></div><div class="field"><label>العملة</label><select name="currency">${UmrahCore_currencyOptions2(p?.currency || UmrahCore_DB2.data.settings.defaultCurrency)}</select></div></div>
+        <div class="form-section"><h3>أسعار البيع للفرد</h3><div class="form-grid three">${[["priceSingle", "فردي", "single"], ["priceDouble", "ثنائي", "double"], ["priceTriple", "ثلاثي", "triple"], ["priceQuad", "رباعي", "quad"], ["priceQuint", "خماسي", "quint"], ["childBed", "طفل بسرير", "childBed"], ["childNoBed", "طفل بدون سرير", "childNoBed"], ["infant", "رضيع", "infant"]].map(([n, l, k]) => `<div class="field"><label>${l}</label><input name="${n}" type="number" min="0" value="${UmrahCore_N(p?.pricing?.[k])}"></div>`).join("")}</div></div>
+        <details class="form-section">
+          <summary>الموسم وإعدادات البرنامج</summary>
+          <div class="form-grid three"><div class="field"><label>الموسم</label><select name="seasonId">${UmrahCore_entityOptions2(UmrahCore_Ops2.scoped("seasons"), p?.seasonId || "")}</select></div><div class="field"><label>مركز التكلفة</label><select name="costCenterId">${UmrahCore_entityOptions2(UmrahCore_Bridge2.costCenters(), p?.costCenterId || "")}</select></div><div class="field"><label>خزنة/حساب التحصيل الافتراضي</label><select name="defaultTreasuryId"><option value="">اختيار تلقائي حسب العملة</option>${UmrahCore_treasuryOptions2(p?.currency || UmrahCore_DB2.data.settings.defaultCurrency, p?.defaultTreasuryId || "")}</select><small>إن لم تحددها سيختار النظام خزنة نشطة بنفس عملة البرنامج.</small></div><div class="field"><label>آخر موعد للبيع</label><input name="salesCloseDate" type="date" value="${p?.salesCloseDate || ""}"></div><div class="field"><label>رقم المجموعة</label><input name="groupNo" value="${UmrahCore_esc(p?.groupNo || "")}"></div><div class="field"><label>وصف المجموعة</label><input name="groupDescription" value="${UmrahCore_esc(p?.groupDescription || "")}"></div><div class="field"><label>مدة الحجز المؤقت — ساعة</label><input name="holdHours" type="number" min="1" value="${p?.holdHours || UmrahCore_DB2.data.settings.holdHours}"></div><div class="field"><label>الحد الأدنى للعربون</label><input name="depositMin" type="number" min="0" value="${p?.depositMin || 0}"></div></div>
+          <div class="form-section"><h3>مكونات الباقة</h3><div class="info-note mb-10">حدد ما تبيعه هذه الباقة فعلًا. الجاهزية والمهام لن تطلب خدمة غير موجودة في الباقة.</div><input type="hidden" name="requirementsConfigured" value="1"><div class="module-check-grid">${[["hotel", "الإقامة"], ["flight", "الطيران"], ["transport", "النقل"], ["visa", "التأشيرة"], ["meal", "الإعاشة"], ["visit", "الزيارات"], ["guide", "مشرف / مرشد"], ["rawda", "الروضة"], ["insurance", "التأمين"], ["health", "متطلبات صحية"], ["camp", "المخيم / المشاعر"], ["permit", "التصاريح / نسك"]].map(([k, l]) => `<label class="module-check"><input type="checkbox" name="req${k[0].toUpperCase() + k.slice(1)}" value="yes" ${ck(k)}> ${l}</label>`).join("")}</div><small>برامج الحج الجديدة تقترح المخيم والتصاريح تلقائيًا عند الإنشاء من المعالج، ويمكن تعديل متطلبات أي برنامج قبل بدء التشغيل.</small></div>
+        <div class="form-section"><h3>فريق الفوج</h3><div class="form-grid three"><div class="field"><label>مسؤول التشغيل</label><input name="operationsManager" value="${UmrahCore_esc(team.operationsManager || "")}"></div><div class="field"><label>هاتف مسؤول التشغيل</label><input name="operationsPhone" value="${UmrahCore_esc(team.operationsPhone || "")}"></div><div class="field"><label>قائد المجموعة</label><input name="groupLeader" value="${UmrahCore_esc(team.groupLeader || "")}"></div><div class="field"><label>هاتف قائد المجموعة</label><input name="groupLeaderPhone" value="${UmrahCore_esc(team.groupLeaderPhone || "")}"></div><div class="field"><label>المشرف / المرشد</label><input name="guideName" value="${UmrahCore_esc(team.guideName || "")}"></div><div class="field"><label>هاتف المشرف / المرشد</label><input name="guidePhone" value="${UmrahCore_esc(team.guidePhone || "")}"></div></div></div>
+        <div class="field full"><label>سياسة إلغاء العميل للبرنامج</label><textarea name="customerCancellationPolicy" placeholder="مثال: حتى تاريخ ... بدون رسوم، بعد ذلك ...">${UmrahCore_esc(p?.customerCancellationPolicy || "")}</textarea></div><div class="field full"><label>ملاحظات تشغيلية</label><textarea name="notes">${UmrahCore_esc(p?.notes || "")}</textarea></div>
+        </details>`;
+      this.open(p ? "تعديل برنامج الحج/العمرة" : "برنامج حج/عمرة جديد", "", body, (fd) => p ? UmrahCore_Ops2.updateProgram(p.id, Object.fromEntries(fd)) : UmrahCore_Ops2.createProgram(Object.fromEntries(fd)), { strict: true });
     },
     service(programId) {
       const p = UmrahCore_Ops2.program(programId);
@@ -23079,7 +23248,10 @@
       if (!p)
         return;
       const canCost = UmrahCore_Bridge2.canViewCosts() && UmrahCore_Bridge2.can("umrah.costing", "view"), expanded = focus === "all", segs = UmrahCore_Ops2.segments(id), visibleSegs = expanded ? segs : segs.slice(0, 12), c = UmrahCore_Cost.budget(id), visibleCosts = canCost ? expanded ? c.lines : c.lines.slice(0, 18) : [], used = UmrahCore_Ops2.reservedPersons(id), r = UmrahCore_Ops2.programReadiness(p), bookings = UmrahCore_Ops2.scoped("bookings").filter((x) => x.programId === id && x.active !== false), travelers = UmrahCore_Ops2.scoped("travelers").filter((x) => x.programId === id && x.active !== false), commitments = UmrahCore_Ops2.scoped("supplierCommitments").filter((x) => x.programId === id && x.active !== false && x.status !== "cancelled"), invoiceCount = (Store.get("invoices") || []).reduce((n, x) => n + (live(x) && x.programId === id ? 1 : 0), 0), costRows = visibleCosts.map((x) => `<tr><td>${UmrahCore_esc(x.description)}</td><td>${UmrahCore_esc({ hotel: "فنادق", flight: "طيران", transport: "نقل", visa: "تأشيرات", camp: "مخيم / مشاعر", permit: "تصاريح / نسك", supervision: "إشراف", meal: "وجبات", other: "أخرى" }[x.category] || x.category)}</td><td>${x.mode === "perPax" ? "لكل فرد" : "ثابت"}</td><td>${x.procurementPolicy === "perConfirmedPax" ? "تلقائي/مسافر" : x.procurementPolicy === "fixedOnOpen" ? "تلقائي/فتح البرنامج" : "تقديري فقط"}</td><td><span class="money-fit money-fit-cell">${UmrahCore_money(x.amount, x.currency)}</span></td><td><span class="money-fit money-fit-cell">${UmrahCore_money(UmrahCore_Cost.toBase(x.amount, x.currency, x.fxToBase), UmrahCore_DB2.data.settings.baseCurrency)}</span></td><td>${x.procurementPolicy === "budgetOnly" && x.supplierId ? `<button type="button" class="btn small success" data-umrah-procure-cost="${UmrahCore_esc(x.id)}" data-umrah-program-id="${UmrahCore_esc(p.id)}">تأكيد شراء</button>` : "-"}</td></tr>`).join(""), hasMore = segs.length > visibleSegs.length || canCost && c.lines.length > visibleCosts.length, more = hasMore ? `<div class="info-note" style="margin:10px 0"><b>وضع سريع:</b> تم عرض أول ${visibleSegs.length} محطة و${visibleCosts.length} بند تكلفة فقط لمنع تجمّد الموبايل. <button type="button" class="btn small ghost" data-umrah-close-overview="${UmrahCore_esc(p.id)}" data-umrah-overview-mode="all">عرض كل التفاصيل</button></div>` : "";
-      const body = `<div class="grid kpis" style="grid-template-columns:repeat(4,1fr)"><div class="card kpi"><div class="label">الإشغال</div><div class="value">${used}/${p.capacity}</div><div class="note">متاح ${UmrahCore_Ops2.availablePersons(p.id)}</div></div><div class="card kpi"><div class="label">جاهزية التشغيل</div><div class="value">${r.score}%</div><div class="note">${r.blockers.total} مانع/تنبيه</div></div><div class="card kpi"><div class="label">تكلفة/فرد</div><div class="value money-fit">${canCost ? UmrahCore_money(c.costPerPax, UmrahCore_DB2.data.settings.baseCurrency) : "••••"}</div><div class="note">${canCost ? "تقديرية" : "حسب الصلاحية"}</div></div><div class="card kpi"><div class="label">نقطة التعادل</div><div class="value">${canCost ? c.breakEven || "-" : "••"}</div><div class="note">${canCost ? "فرد" : "مخفية"}</div></div></div><div class="program360-strip"><div><small>الحجوزات</small><b>${bookings.length}</b></div><div><small>المسافرون</small><b>${travelers.length}</b></div><div><small>التزامات الموردين</small><b>${commitments.length}</b></div><div><small>الفواتير</small><b>${invoiceCount}</b></div><div><small>موانع/تنبيهات</small><b>${r.blockers.total}</b></div></div><div class="quick-actions program360-links mb-12"><button type="button" class="btn ghost" data-umrah-close-page="bookings">الحجوزات</button><button type="button" class="btn ghost" data-umrah-close-page="procurement">الموردون</button><button type="button" class="btn ghost" data-umrah-close-page="documents">المستندات</button><button type="button" class="btn ghost" data-umrah-close-erp="invoices">الفواتير</button></div><div class="quick-actions mb-12"><button type="button" class="btn primary" data-umrah-close-form="service" data-umrah-form-id="${UmrahCore_esc(p.id)}">+ خدمة متكاملة</button><button type="button" class="btn ghost" data-umrah-close-form="segment" data-umrah-form-id="${UmrahCore_esc(p.id)}">محطة متقدمة</button><button type="button" class="btn soft" data-umrah-close-form="flightSchedule" data-umrah-form-id="${UmrahCore_esc(p.id)}">✈ الطيران المبسط</button><button type="button" class="btn program-summary-btn" data-umrah-close-print="programSummary" data-umrah-print-id="${UmrahCore_esc(p.id)}">ملخص البرنامج للطباعة</button>${canCost ? `<button type="button" class="btn ghost" data-umrah-close-form="cost" data-umrah-form-id="${UmrahCore_esc(p.id)}">+ تكلفة</button>` : ""}<button type="button" class="btn ghost" data-umrah-close-form="task" data-umrah-form-id="${UmrahCore_esc(p.id)}">+ مهمة</button><button type="button" class="btn soft" data-umrah-close-control-program="${UmrahCore_esc(p.id)}">مركز الجاهزية</button></div>${more}<div class="form-section"><h3>مسار البرنامج والخدمات</h3><div class="grid three">${visibleSegs.map((s) => `<div class="segment-card"><div class="segment-type">${UmrahCore_segLabel(s.type)}</div><h3>${UmrahCore_esc(s.title)}</h3><div class="segment-meta">${s.start}${s.end !== s.start ? " → " + s.end : ""}<br>${UmrahCore_esc(s.route || s.city || s.details || "")}</div><div class="quick-actions mt-7"><button type="button" class="btn small danger" data-umrah-remove-segment="${UmrahCore_esc(s.id)}" data-umrah-program-id="${UmrahCore_esc(p.id)}">حذف</button></div></div>`).join("") || '<div class="empty">لا يوجد مسار بعد</div>'}</div></div>${canCost ? `<div class="form-section"><h3>الميزانية التقديرية</h3><div class="table-wrap"><table class="table"><thead><tr><th>البند</th><th>التصنيف</th><th>النوع</th><th>سياسة الشراء</th><th>الأصل</th><th>بالأساسية</th><th>إجراء</th></tr></thead><tbody>${costRows || '<tr><td class="empty" colspan="7">لا توجد تكاليف</td></tr>'}</tbody></table></div></div>` : '<div class="info-note">بيانات التكلفة مخفية حسب صلاحيات المستخدم.</div>'}<div class="form-section"><h3>حالة البرنامج</h3><div class="quick-actions"><span class="badge ${UmrahCore_tone(p.status)}">${UmrahCore_programLabel(p.status)}</span>${["planning", "contracting", "pricing"].includes(p.status) ? `<button type="button" class="btn success" data-umrah-close-program-status="${UmrahCore_esc(p.id)}" data-umrah-program-status="open">فتح للبيع بعد فحص الجاهزية</button>` : ""}${p.status === "open" ? `<button type="button" class="btn warn" data-program-status-modal="${UmrahCore_esc(p.id)}" data-program-status="salesClosed">غلق البيع</button>` : ""}${p.status === "salesClosed" ? `<button type="button" class="btn blue" data-program-status-modal="${UmrahCore_esc(p.id)}" data-program-status="operating">بدء التشغيل</button>` : ""}${p.status === "operating" ? `<button type="button" class="btn purple" data-program-status-modal="${UmrahCore_esc(p.id)}" data-program-status="traveling">الفوج غادر</button>` : ""}${p.status === "traveling" ? `<button type="button" class="btn purple" data-program-status-modal="${UmrahCore_esc(p.id)}" data-program-status="returned">تمت العودة</button>` : ""}${p.status === "returned" ? `<button type="button" class="btn success" data-umrah-close-program-action="close" data-umrah-program-id="${UmrahCore_esc(p.id)}">إغلاق البرنامج</button>` : ""}${["planning", "contracting", "pricing", "open", "salesClosed", "operating"].includes(p.status) ? `<button type="button" class="btn danger" data-umrah-close-program-action="cancel" data-umrah-program-id="${UmrahCore_esc(p.id)}">إلغاء البرنامج</button>` : ""}</div></div>`;
+      const base = UmrahCore_DB2.data.settings.baseCurrency;
+      const expectedSales = c.avgSell * p.capacity;
+      const forecast = canCost && c.avgSell > 0 ? `<div class="mini-stats"><div class="mini-stat"><b>${UmrahCore_money(expectedSales, base)}</b><small>مبيعات تقديرية عند اكتمال السعة</small></div><div class="mini-stat"><b>${UmrahCore_money(c.totalAtCapacity, base)}</b><small>تكاليف تقديرية</small></div><div class="mini-stat"><b>${UmrahCore_money(expectedSales - c.totalAtCapacity, base)}</b><small>ربح تقديري بسعر الفئة المرجعية</small></div></div>` : "";
+      const body = `${forecast}<div class="grid kpis" style="grid-template-columns:repeat(4,1fr)"><div class="card kpi"><div class="label">الإشغال</div><div class="value">${used}/${p.capacity}</div><div class="note">متاح ${UmrahCore_Ops2.availablePersons(p.id)}</div></div><div class="card kpi"><div class="label">جاهزية التشغيل</div><div class="value">${r.score}%</div><div class="note">${r.blockers.total} مانع/تنبيه</div></div><div class="card kpi"><div class="label">تكلفة/فرد</div><div class="value money-fit">${canCost ? UmrahCore_money(c.costPerPax, UmrahCore_DB2.data.settings.baseCurrency) : "••••"}</div><div class="note">${canCost ? "تقديرية" : "حسب الصلاحية"}</div></div><div class="card kpi"><div class="label">نقطة التعادل</div><div class="value">${canCost ? c.breakEven || "-" : "••"}</div><div class="note">${canCost ? "فرد" : "مخفية"}</div></div></div><div class="program360-strip"><div><small>الحجوزات</small><b>${bookings.length}</b></div><div><small>المسافرون</small><b>${travelers.length}</b></div><div><small>التزامات الموردين</small><b>${commitments.length}</b></div><div><small>الفواتير</small><b>${invoiceCount}</b></div><div><small>موانع/تنبيهات</small><b>${r.blockers.total}</b></div></div><div class="quick-actions program360-links mb-12"><button type="button" class="btn ghost" data-umrah-close-page="bookings">الحجوزات</button><button type="button" class="btn ghost" data-umrah-close-page="procurement">الموردون</button><button type="button" class="btn ghost" data-umrah-close-page="documents">المستندات</button><button type="button" class="btn ghost" data-umrah-close-erp="invoices">الفواتير</button></div><div class="quick-actions mb-12"><button type="button" class="btn primary" data-umrah-close-form="service" data-umrah-form-id="${UmrahCore_esc(p.id)}">+ خدمة متكاملة</button><button type="button" class="btn ghost" data-umrah-close-form="segment" data-umrah-form-id="${UmrahCore_esc(p.id)}">محطة متقدمة</button><button type="button" class="btn soft" data-umrah-close-form="flightSchedule" data-umrah-form-id="${UmrahCore_esc(p.id)}">✈ الطيران المبسط</button><button type="button" class="btn program-summary-btn" data-umrah-close-print="programSummary" data-umrah-print-id="${UmrahCore_esc(p.id)}">ملخص البرنامج للطباعة</button>${canCost ? `<button type="button" class="btn ghost" data-umrah-close-form="cost" data-umrah-form-id="${UmrahCore_esc(p.id)}">+ تكلفة</button>` : ""}<button type="button" class="btn ghost" data-umrah-close-form="task" data-umrah-form-id="${UmrahCore_esc(p.id)}">+ مهمة</button><button type="button" class="btn soft" data-umrah-close-control-program="${UmrahCore_esc(p.id)}">مركز الجاهزية</button></div>${more}<div class="form-section"><h3>مسار البرنامج والخدمات</h3><div class="grid three">${visibleSegs.map((s) => `<div class="segment-card"><div class="segment-type">${UmrahCore_segLabel(s.type)}</div><h3>${UmrahCore_esc(s.title)}</h3><div class="segment-meta">${s.start}${s.end !== s.start ? " → " + s.end : ""}<br>${UmrahCore_esc(s.route || s.city || s.details || "")}</div><div class="quick-actions mt-7"><button type="button" class="btn small danger" data-umrah-remove-segment="${UmrahCore_esc(s.id)}" data-umrah-program-id="${UmrahCore_esc(p.id)}">حذف</button></div></div>`).join("") || '<div class="empty">لا يوجد مسار بعد</div>'}</div></div>${canCost ? `<div class="form-section"><h3>الميزانية التقديرية</h3><div class="table-wrap"><table class="table"><thead><tr><th>البند</th><th>التصنيف</th><th>النوع</th><th>سياسة الشراء</th><th>الأصل</th><th>بالأساسية</th><th>إجراء</th></tr></thead><tbody>${costRows || '<tr><td class="empty" colspan="7">لا توجد تكاليف</td></tr>'}</tbody></table></div></div>` : '<div class="info-note">بيانات التكلفة مخفية حسب صلاحيات المستخدم.</div>'}<div class="form-section"><h3>حالة البرنامج</h3><div class="quick-actions"><span class="badge ${UmrahCore_tone(p.status)}">${UmrahCore_programLabel(p.status)}</span>${["planning", "contracting", "pricing"].includes(p.status) ? `<button type="button" class="btn success" data-umrah-close-program-status="${UmrahCore_esc(p.id)}" data-umrah-program-status="open">فتح للبيع بعد فحص الجاهزية</button>` : ""}${p.status === "open" ? `<button type="button" class="btn warn" data-program-status-modal="${UmrahCore_esc(p.id)}" data-program-status="salesClosed">غلق البيع</button>` : ""}${p.status === "salesClosed" ? `<button type="button" class="btn blue" data-program-status-modal="${UmrahCore_esc(p.id)}" data-program-status="operating">بدء التشغيل</button>` : ""}${p.status === "operating" ? `<button type="button" class="btn purple" data-program-status-modal="${UmrahCore_esc(p.id)}" data-program-status="traveling">الفوج غادر</button>` : ""}${p.status === "traveling" ? `<button type="button" class="btn purple" data-program-status-modal="${UmrahCore_esc(p.id)}" data-program-status="returned">تمت العودة</button>` : ""}${p.status === "returned" ? `<button type="button" class="btn success" data-umrah-close-program-action="close" data-umrah-program-id="${UmrahCore_esc(p.id)}">إغلاق البرنامج</button>` : ""}${["planning", "contracting", "pricing", "open", "salesClosed", "operating"].includes(p.status) ? `<button type="button" class="btn danger" data-umrah-close-program-action="cancel" data-umrah-program-id="${UmrahCore_esc(p.id)}">إلغاء البرنامج</button>` : ""}</div></div>`;
       UmrahCore_Forms2.view(`ملف البرنامج — ${p.no}`, p.name, body);
     },
     programStatusFromModal(id, status) {
@@ -23628,33 +23800,35 @@
       return Pages.head("عروض الأسعار", "دورة واضحة من المسودة حتى القبول والتحويل، مع منع التعامل مع العرض المنتهي.", AccessControl.can("quotations", "add") ? '<button class="btn primary" data-form-open="quotation">+ عرض سعر</button>' : "") + UI5.smartFilterStrip("quotations", cards) + UI5.dataTable(["العرض", "العميل", "القيمة", "الصلاحية", "الحالة", "إجراء"], items, row, "لا توجد عروض ضمن الفلتر", { searchText: /* @__PURE__ */ __name((q) => `${q.no || ""} ${partyName(q)} ${q.date || ""} ${q.validUntil || ""} ${q.status || ""}`, "searchText"), sortValues: [(q) => q.no || "", (q) => partyName(q), (q) => CRM2.quotationTotal(q), (q) => q.validUntil || "", (q) => q.status || ""] });
     },
     customers() {
-      const all = CleanPageQueries.customers(cleanDeps()), balances = /* @__PURE__ */ new Map(), dueIds = /* @__PURE__ */ new Set();
+      const all = CleanPageQueries.customers(cleanDeps()), balances = /* @__PURE__ */ new Map(), advances = /* @__PURE__ */ new Map(), dueIds = /* @__PURE__ */ new Set();
       let receivableBase = 0;
       for (const x of all) {
         const b = Accounting2.partyReceivable("customer", x.id);
         balances.set(x.id, b);
+        advances.set(x.id, Accounting2.customerAdvance("customer", x.id));
         if (Object.values(b || {}).some((v) => N(v) > EPS)) dueIds.add(x.id);
         receivableBase += Insights2.balanceBase(b, true);
       }
-      const due = /* @__PURE__ */ __name((x) => dueIds.has(x.id), "due"), items = UI5.applyListFilter("customers", all, { active: /* @__PURE__ */ __name((x) => x.active !== false, "active"), due, stopped: /* @__PURE__ */ __name((x) => x.active === false, "stopped") }), row = /* @__PURE__ */ __name((x) => Pages.row(x.id, `<td><b>${esc(x.name)}</b><div class="text-sm muted">${esc(x.no || "")}</div></td><td>${esc(x.phone || "-")}</td><td>${this.balanceText(balances.get(x.id), "money-in")}</td><td>${x.active === false ? '<span class="badge gray">موقوف</span>' : '<span class="badge green">نشط</span>'}</td><td data-no-compact-details="1">${UI5.partyControls("customer", x.id, { compact: true })}</td>`), "row"), cards = [{ key: "all", label: "إجمالي العملاء", value: all.length, note: "كل الملفات", cls: "info", ic: "customers" }, { key: "active", label: "نشط", value: all.filter((x) => x.active !== false).length, note: "متاح للعمليات", cls: "good", ic: "check" }, { key: "due", label: "عليهم مستحقات", value: dueIds.size, note: money(receivableBase, CleanPageQueries.baseCurrency(cleanDeps())), cls: "warn", ic: "wallet" }, { key: "stopped", label: "موقوف", value: all.filter((x) => x.active === false).length, note: "غير متاح", cls: "bad", ic: "archive" }];
-      return Pages.head("العملاء", "القائمة للبحث والاختيار فقط؛ كل الحجوزات والمالية والمستندات داخل ملف العميل.", AccessControl.can("customers", "add") ? '<button class="btn primary" data-form-open="customer">+ عميل</button>' : "") + UI5.smartFilterStrip("customers", cards) + UI5.dataTable(["العميل", "الهاتف", "الرصيد", "الحالة", "إجراء"], items, row, "لا يوجد عملاء ضمن الفلتر", { searchText: /* @__PURE__ */ __name((x) => `${x.no || ""} ${x.name || ""} ${x.phone || ""} ${x.email || ""} ${x.taxNo || ""}`, "searchText"), sortValues: [(x) => x.name || "", (x) => x.phone || "", (x) => Insights2.balanceBase(balances.get(x.id), true), (x) => x.active === false ? 0 : 1] });
+      const due = /* @__PURE__ */ __name((x) => dueIds.has(x.id), "due"), items = UI5.applyListFilter("customers", all, { active: /* @__PURE__ */ __name((x) => x.active !== false, "active"), due, stopped: /* @__PURE__ */ __name((x) => x.active === false, "stopped") }), row = /* @__PURE__ */ __name((x) => Pages.row(x.id, `<td><b>${esc(x.name)}</b><div class="text-sm muted">${esc(x.no || "")}</div></td><td>${esc(x.phone || "-")}</td><td><div><small class="muted">فواتير:</small> ${this.balanceText(balances.get(x.id), "money-in")}</div>${Object.values(advances.get(x.id) || {}).some((v) => N(v) > EPS) ? `<div><small class="muted">له مقدم:</small> ${this.balanceText(advances.get(x.id), "money-out")}</div>` : ""}</td><td>${x.active === false ? '<span class="badge gray">موقوف</span>' : '<span class="badge green">نشط</span>'}</td><td data-no-compact-details="1">${UI5.partyControls("customer", x.id, { compact: true })}</td>`), "row"), cards = [{ key: "all", label: "إجمالي العملاء", value: all.length, note: "كل الملفات", cls: "info", ic: "customers" }, { key: "active", label: "نشط", value: all.filter((x) => x.active !== false).length, note: "متاح للعمليات", cls: "good", ic: "check" }, { key: "due", label: "عليهم مستحقات", value: dueIds.size, note: money(receivableBase, CleanPageQueries.baseCurrency(cleanDeps())), cls: "warn", ic: "wallet" }, { key: "stopped", label: "موقوف", value: all.filter((x) => x.active === false).length, note: "غير متاح", cls: "bad", ic: "archive" }];
+      return Pages.head("العملاء", "القائمة للبحث والاختيار فقط؛ كل الحجوزات والمالية والمستندات داخل ملف العميل.", AccessControl.can("customers", "add") ? '<button class="btn primary" data-form-open="customer">+ عميل</button>' : "") + UI5.smartFilterStrip("customers", cards) + UI5.dataTable(["العميل", "الهاتف", "المديونية / المقدم", "الحالة", "إجراء"], items, row, "لا يوجد عملاء ضمن الفلتر", { searchText: /* @__PURE__ */ __name((x) => `${x.no || ""} ${x.name || ""} ${x.phone || ""} ${x.email || ""} ${x.taxNo || ""}`, "searchText"), sortValues: [(x) => x.name || "", (x) => x.phone || "", (x) => Insights2.balanceBase(balances.get(x.id), true), (x) => x.active === false ? 0 : 1] });
     },
     suppliers() {
-      const all = CleanPageQueries.suppliers(cleanDeps()), balances = /* @__PURE__ */ new Map(), dueIds = /* @__PURE__ */ new Set();
+      const all = CleanPageQueries.suppliers(cleanDeps()), balances = /* @__PURE__ */ new Map(), advances = /* @__PURE__ */ new Map(), dueIds = /* @__PURE__ */ new Set();
       let payableBase = 0;
       for (const x of all) {
         const b = Accounting2.supplierPayable(x.id);
         balances.set(x.id, b);
+        advances.set(x.id, Accounting2.supplierAdvance(x.id));
         if (Object.values(b || {}).some((v) => N(v) > EPS)) dueIds.add(x.id);
         payableBase += Insights2.balanceBase(b, true);
       }
-      const due = /* @__PURE__ */ __name((x) => dueIds.has(x.id), "due"), items = UI5.applyListFilter("suppliers", all, { active: /* @__PURE__ */ __name((x) => x.active !== false, "active"), due, stopped: /* @__PURE__ */ __name((x) => x.active === false, "stopped") }), row = /* @__PURE__ */ __name((x) => Pages.row(x.id, `<td><b>${esc(x.name)}</b><div class="text-sm muted">${esc(x.no || "")}</div></td><td>${esc(x.phone || x.mobile || "-")}</td><td>${this.balanceText(balances.get(x.id), "money-out")}</td><td>${x.active === false ? '<span class="badge gray">موقوف</span>' : '<span class="badge green">نشط</span>'}</td><td data-no-compact-details="1">${UI5.partyControls("supplier", x.id, { compact: true })}</td>`), "row"), cards = [{ key: "all", label: "إجمالي الموردين", value: all.length, note: "كل الملفات", cls: "info", ic: "suppliers" }, { key: "active", label: "نشط", value: all.filter((x) => x.active !== false).length, note: "متاح للتعامل", cls: "good", ic: "check" }, { key: "due", label: "مستحق للموردين", value: dueIds.size, note: money(payableBase, CleanPageQueries.baseCurrency(cleanDeps())), cls: "warn", ic: "payments" }, { key: "stopped", label: "موقوف", value: all.filter((x) => x.active === false).length, note: "غير متاح", cls: "bad", ic: "archive" }];
+      const due = /* @__PURE__ */ __name((x) => dueIds.has(x.id), "due"), items = UI5.applyListFilter("suppliers", all, { active: /* @__PURE__ */ __name((x) => x.active !== false, "active"), due, stopped: /* @__PURE__ */ __name((x) => x.active === false, "stopped") }), row = /* @__PURE__ */ __name((x) => Pages.row(x.id, `<td><b>${esc(x.name)}</b><div class="text-sm muted">${esc(x.no || "")}</div></td><td>${esc(x.phone || x.mobile || "-")}</td><td><div><small class="muted">مستحق للمورد:</small> ${this.balanceText(balances.get(x.id), "money-out")}</div>${Object.values(advances.get(x.id) || {}).some((v) => N(v) > EPS) ? `<div><small class="muted">مقدم للمورد:</small> ${this.balanceText(advances.get(x.id), "money-in")}</div>` : ""}</td><td>${x.active === false ? '<span class="badge gray">موقوف</span>' : '<span class="badge green">نشط</span>'}</td><td data-no-compact-details="1">${UI5.partyControls("supplier", x.id, { compact: true })}</td>`), "row"), cards = [{ key: "all", label: "إجمالي الموردين", value: all.length, note: "كل الملفات", cls: "info", ic: "suppliers" }, { key: "active", label: "نشط", value: all.filter((x) => x.active !== false).length, note: "متاح للتعامل", cls: "good", ic: "check" }, { key: "due", label: "مستحق للموردين", value: dueIds.size, note: money(payableBase, CleanPageQueries.baseCurrency(cleanDeps())), cls: "warn", ic: "payments" }, { key: "stopped", label: "موقوف", value: all.filter((x) => x.active === false).length, note: "غير متاح", cls: "bad", ic: "archive" }];
       const buttons = (AccessControl.can("invoices", "add") ? '<button class="btn soft" data-form-open="supplierInvoice">فاتورة مورد</button>' : "") + (AccessControl.can("suppliers", "add") ? '<button class="btn primary" data-form-open="supplier">+ مورد</button>' : "");
-      return Pages.head("الموردون", "العقود والمشتريات والفواتير والمدفوعات تظهر داخل ملف المورد بدل تكرارها في القائمة.", buttons) + UI5.smartFilterStrip("suppliers", cards) + UI5.dataTable(["المورد", "الهاتف", "الرصيد", "الحالة", "إجراء"], items, row, "لا يوجد موردون ضمن الفلتر", { searchText: /* @__PURE__ */ __name((x) => `${x.no || ""} ${x.name || ""} ${x.phone || ""} ${x.mobile || ""} ${x.email || ""} ${x.taxNo || ""}`, "searchText"), sortValues: [(x) => x.name || "", (x) => x.phone || x.mobile || "", (x) => Insights2.balanceBase(balances.get(x.id), true), (x) => x.active === false ? 0 : 1] });
+      return Pages.head("الموردون", "العقود والمشتريات والفواتير والمدفوعات تظهر داخل ملف المورد بدل تكرارها في القائمة.", buttons) + UI5.smartFilterStrip("suppliers", cards) + UI5.dataTable(["المورد", "الهاتف", "المستحق / المقدم", "الحالة", "إجراء"], items, row, "لا يوجد موردون ضمن الفلتر", { searchText: /* @__PURE__ */ __name((x) => `${x.no || ""} ${x.name || ""} ${x.phone || ""} ${x.mobile || ""} ${x.email || ""} ${x.taxNo || ""}`, "searchText"), sortValues: [(x) => x.name || "", (x) => x.phone || x.mobile || "", (x) => Insights2.balanceBase(balances.get(x.id), true), (x) => x.active === false ? 0 : 1] });
     },
     agents() {
-      const all = CleanPageQueries.agents(cleanDeps()), pendingIds = new Set(CleanPageQueries.commissions(cleanDeps()).filter((c) => c.status === "pending").map((c) => c.agentId)), balances = new Map(all.map((x) => [x.id, Accounting2.agentPayable(x.id)])), pending = /* @__PURE__ */ __name((x) => pendingIds.has(x.id), "pending"), items = UI5.applyListFilter("agents", all, { active: /* @__PURE__ */ __name((x) => x.active !== false, "active"), pending, stopped: /* @__PURE__ */ __name((x) => x.active === false, "stopped") }), row = /* @__PURE__ */ __name((x) => Pages.row(x.id, `<td><b>${esc(x.name)}</b><div class="text-sm muted">${esc(x.no || "")}</div></td><td>${esc(x.phone || "-")}</td><td>${this.balanceText(balances.get(x.id), "money-out")}</td><td>${pending(x) ? '<span class="badge orange">عمولة معلقة</span>' : x.active === false ? '<span class="badge gray">موقوف</span>' : '<span class="badge green">نشط</span>'}</td><td data-no-compact-details="1">${UI5.partyControls("agent", x.id, { compact: true })}</td>`), "row"), cards = [{ key: "all", label: "إجمالي المندوبين", value: all.length, note: "كل الملفات", cls: "info", ic: "agents" }, { key: "active", label: "نشط", value: all.filter((x) => x.active !== false).length, note: "متاح للبيع", cls: "good", ic: "check" }, { key: "pending", label: "عمولات معلقة", value: all.filter(pending).length, note: "تحتاج متابعة", cls: "warn", ic: "clock" }, { key: "stopped", label: "موقوف", value: all.filter((x) => x.active === false).length, note: "غير متاح", cls: "bad", ic: "archive" }];
-      return Pages.head("المندوبون", "ملف المندوب يجمع العملاء والمبيعات والعمولات والمدفوعات؛ القائمة تظل بسيطة.", AccessControl.can("agents", "add") ? '<button class="btn primary" data-form-open="agent">+ مندوب</button>' : "") + UI5.smartFilterStrip("agents", cards) + UI5.dataTable(["المندوب", "الهاتف", "مستحقاته", "الحالة", "إجراء"], items, row, "لا يوجد مندوبون ضمن الفلتر", { searchText: /* @__PURE__ */ __name((x) => `${x.no || ""} ${x.name || ""} ${x.phone || ""} ${x.email || ""}`, "searchText"), sortValues: [(x) => x.name || "", (x) => x.phone || "", (x) => Insights2.balanceBase(balances.get(x.id), true), (x) => pending(x) ? 2 : x.active === false ? 0 : 1] });
+      const all = CleanPageQueries.agents(cleanDeps()), pendingIds = new Set(CleanPageQueries.commissions(cleanDeps()).filter((c) => c.status === "pending").map((c) => c.agentId)), balances = new Map(all.map((x) => [x.id, Accounting2.agentPayable(x.id)])), agentReceivables = new Map(all.map((x) => [x.id, Accounting2.partyReceivable("agent", x.id)])), agentAdvances = new Map(all.map((x) => [x.id, Accounting2.customerAdvance("agent", x.id)])), pending = /* @__PURE__ */ __name((x) => pendingIds.has(x.id), "pending"), items = UI5.applyListFilter("agents", all, { active: /* @__PURE__ */ __name((x) => x.active !== false, "active"), pending, stopped: /* @__PURE__ */ __name((x) => x.active === false, "stopped") }), row = /* @__PURE__ */ __name((x) => Pages.row(x.id, `<td><b>${esc(x.name)}</b><div class="text-sm muted">${esc(x.no || "")}</div></td><td>${esc(x.phone || "-")}</td><td><div><small class="muted">له عمولات:</small> ${this.balanceText(balances.get(x.id), "money-out")}</div>${Object.values(agentReceivables.get(x.id) || {}).some((v) => N(v) > EPS) ? `<div><small class="muted">عليه فواتير:</small> ${this.balanceText(agentReceivables.get(x.id), "money-in")}</div>` : ""}${Object.values(agentAdvances.get(x.id) || {}).some((v) => N(v) > EPS) ? `<div><small class="muted">له مقدم:</small> ${this.balanceText(agentAdvances.get(x.id), "money-out")}</div>` : ""}</td><td>${pending(x) ? '<span class="badge orange">عمولة معلقة</span>' : x.active === false ? '<span class="badge gray">موقوف</span>' : '<span class="badge green">نشط</span>'}</td><td data-no-compact-details="1">${UI5.partyControls("agent", x.id, { compact: true })}</td>`), "row"), cards = [{ key: "all", label: "إجمالي المندوبين", value: all.length, note: "كل الملفات", cls: "info", ic: "agents" }, { key: "active", label: "نشط", value: all.filter((x) => x.active !== false).length, note: "متاح للبيع", cls: "good", ic: "check" }, { key: "pending", label: "عمولات معلقة", value: all.filter(pending).length, note: "تحتاج متابعة", cls: "warn", ic: "clock" }, { key: "stopped", label: "موقوف", value: all.filter((x) => x.active === false).length, note: "غير متاح", cls: "bad", ic: "archive" }];
+      return Pages.head("المندوبون", "ملف المندوب يجمع العملاء والمبيعات والعمولات والمدفوعات؛ القائمة تظل بسيطة.", AccessControl.can("agents", "add") ? '<button class="btn primary" data-form-open="agent">+ مندوب</button>' : "") + UI5.smartFilterStrip("agents", cards) + UI5.dataTable(["المندوب", "الهاتف", "العمولات / الفواتير / المقدم", "الحالة", "إجراء"], items, row, "لا يوجد مندوبون ضمن الفلتر", { searchText: /* @__PURE__ */ __name((x) => `${x.no || ""} ${x.name || ""} ${x.phone || ""} ${x.email || ""}`, "searchText"), sortValues: [(x) => x.name || "", (x) => x.phone || "", (x) => Insights2.balanceBase(balances.get(x.id), true), (x) => pending(x) ? 2 : x.active === false ? 0 : 1] });
     },
     invoices() {
       if (this.invoiceKind === "supplier" && !AccessControl.canViewCosts()) return '<div class="empty-state">غير مسموح مشاهدة التكلفة والربحية</div>';
@@ -23664,7 +23838,7 @@
         if (x.status === "draft" && AccessControl.can("invoices", "edit")) primary = `<button class="btn small primary" data-clean-action="postInvoice" data-clean-id="${esc(x.id)}">ترحيل</button>`;
         else if (live(x) && rem > EPS && kind === "supplier" && AccessControl.can("payments", "add")) primary = `<button class="btn small primary" data-clean-action="invoicePayment" data-clean-party-type="supplier" data-clean-party-id="${x.partyId}" data-clean-id="${esc(x.id)}" data-clean-amount="${rem}" data-clean-currency="${x.currency}">سداد</button>`;
         else if (live(x) && rem > EPS && kind === "customer" && AccessControl.can("receipts", "add")) primary = `<button class="btn small primary" data-clean-action="invoiceReceipt" data-clean-party-type="${x.partyType || "customer"}" data-clean-party-id="${x.partyId}" data-clean-id="${esc(x.id)}" data-clean-amount="${rem}" data-clean-currency="${x.currency}">تحصيل</button>`;
-        const more = [kind === "customer" && live(x) && x.status !== "draft" && rem > EPS && AccessControl.can("receipts", "add") ? `<button class="btn small ghost" data-clean-action="applyAdvance" data-clean-id="${esc(x.id)}" data-clean-amount="${Math.min(rem, N(Accounting2.customerAdvance(x.partyType || "customer", x.partyId)[x.currency]))}">تطبيق مقدم</button>` : "", AccessControl.can("invoices", "print") ? `<button class="btn small ghost" data-print-invoice="${esc(x.id)}">طباعة</button>` : "", x.status === "draft" && AccessControl.can("invoices", "edit") ? `<button class="btn small ghost" data-clean-action="editInvoice" data-clean-kind="${kind}" data-clean-id="${esc(x.id)}">تعديل</button>` : "", live(x) && x.status !== "draft" && AccessControl.can("invoices", "void") ? `<button class="btn small warning" data-clean-action="invoiceAdjust" data-clean-id="${esc(x.id)}" data-clean-amount="${rem}">إشعار دائن/مدين</button>` : "", live(x) && x.status !== "draft" && AccessControl.can("invoices", "void") ? `<button class="btn small danger" data-clean-action="cancelInvoice" data-clean-id="${esc(x.id)}">إلغاء</button>` : ""];
+        const more = [kind === "customer" && live(x) && x.status !== "draft" && rem > EPS && N(Accounting2.customerAdvance(x.partyType || "customer", x.partyId)[x.currency]) > EPS && AccessControl.can("receipts", "add") ? `<button class="btn small ghost" data-clean-action="applyAdvance" data-clean-id="${esc(x.id)}" data-clean-amount="${Math.min(rem, N(Accounting2.customerAdvance(x.partyType || "customer", x.partyId)[x.currency]))}">تطبيق مقدم</button>` : "", AccessControl.can("invoices", "print") ? `<button class="btn small ghost" data-print-invoice="${esc(x.id)}">طباعة</button>` : "", x.status === "draft" && AccessControl.can("invoices", "edit") ? `<button class="btn small ghost" data-clean-action="editInvoice" data-clean-kind="${kind}" data-clean-id="${esc(x.id)}">تعديل</button>` : "", live(x) && x.status !== "draft" && AccessControl.can("invoices", "void") ? `<button class="btn small warning" data-clean-action="invoiceAdjust" data-clean-id="${esc(x.id)}" data-clean-amount="${rem}">إشعار دائن/مدين</button>` : "", live(x) && x.status !== "draft" && AccessControl.can("invoices", "void") ? `<button class="btn small danger" data-clean-action="cancelInvoice" data-clean-id="${esc(x.id)}">إلغاء</button>` : ""];
         return Pages.row(x.id, `<td><b>${esc(x.no)}</b><div class="text-sm muted">${formatDate(x.date)}</div></td><td>${esc(party || "-")}</td><td>${money(m.total, x.currency)}</td><td class="${rem > EPS ? kind === "supplier" ? "money-out" : "money-in" : ""}">${money(rem, x.currency)}</td><td>${formatDate(x.dueDate)}</td><td>${UI5.badge(m.status)}</td><td>${this.actions(primary, more)}</td>`);
       }, "row");
       const base = CleanPageQueries.baseCurrency(cleanDeps()), cards = [{ key: "all", label: kind === "supplier" ? "فواتير الموردين" : "فواتير المبيعات", value: all.length, note: "كل الحالات", cls: "info", ic: "invoices" }, { key: "open", label: "متبقي مفتوح", value: open.length, note: money(open.reduce((sum, x) => sum + Currency2.toBase(metric(x).remaining, x.currency), 0), base), cls: "warn", ic: "wallet" }, { key: "overdue", label: "متأخرة", value: all.filter(overdue).length, note: "تجاوزت الاستحقاق", cls: "bad", ic: "warning" }, { key: "paid", label: "مسددة", value: all.filter((x) => live(x) && x.status !== "draft" && metric(x).remaining <= EPS).length, note: "مقفلة ماليًا", cls: "good", ic: "check" }], tabs = `<div class="clean-tabs"><button class="btn ${kind === "customer" ? "primary" : "ghost"}" data-clean-action="setInvoiceKind" data-clean-kind="customer">المبيعات</button>${AccessControl.canViewCosts() ? `<button class="btn ${kind === "supplier" ? "primary" : "ghost"}" data-clean-action="setInvoiceKind" data-clean-kind="supplier">المشتريات</button>` : ""}</div>`, add = AccessControl.can("invoices", "add") ? `<button class="btn primary" data-clean-action="newInvoice" data-clean-kind="${kind}">+ ${kind === "supplier" ? "فاتورة مورد" : "فاتورة مبيعات"}</button>` : "";
@@ -23739,15 +23913,36 @@
   var opsPageDeps = /* @__PURE__ */ __name(() => composeOperationsPageDeps(), "opsPageDeps");
   var Pages_Operations = {
     dashboard() {
-      const ws = UI5.activeWorkspace(), user = AccessControl.currentUser(), modules = ws ? UI5.workspaceModules(ws) : [], allowed = new Set(ws?.pages || []);
-      const work = WorkCenter2.items().filter((x) => AccessControl.can(x.page) && (!ws || allowed.has(x.page))), shown = work.slice(0, 12);
-      const primary = modules.filter((m) => AccessControl.can(m[0], "add") && /new$/.test(m[0])).slice(0, 2).map((m) => `<button class="btn primary" data-ui-page="${esc(m[0])}">${esc(m[2])}</button>`).join("");
+      const work = WorkCenter2.items().filter((x) => !HiddenCorePages.has(x.page) && AccessControl.can(x.page));
+      const shown = work.slice(0, 30);
+      const primary = [
+        AccessControl.can("invoices", "add") ? '<button class="btn primary" data-clean-action="newInvoice" data-clean-kind="customer">فاتورة مبيعات</button>' : "",
+        AccessControl.can("receipts", "add") ? '<button class="btn ghost" data-form-open="receipt">سند قبض</button>' : "",
+        AccessControl.can("umrah-bookings", "add") ? '<button class="btn ghost" data-ui-page="umrah-bookings">الحجوزات</button>' : ""
+      ].join("");
+      const base = OperationsPageQueries.baseCurrency(opsPageDeps());
+      const balances = [];
+      if (AccessControl.can("invoices")) {
+        const invoices = OperationsPageQueries.collection(opsPageDeps(), "invoices");
+        const sales = invoices.filter((x) => x.kind === "customer" && x.status !== "draft" && live(x));
+        const metrics = Invoices2.listMetrics(sales);
+        balances.push([`${sales.filter((x) => N(metrics.get(x.id)?.remaining) > EPS).length}`, "فواتير مبيعات غير مسددة"]);
+        balances.push([`${new Set(sales.filter((x) => (x.partyType || "customer") === "customer" && x.dueDate && x.dueDate < today() && N(metrics.get(x.id)?.remaining) > EPS).map((x) => x.partyId)).size}`, "عملاء متأخرون في السداد"]);
+      }
+      const companyWide = !BranchScope2.currentId();
+      if (companyWide && AccessControl.can("treasury")) balances.push([money(Insights2.treasuryBase(), base), "رصيد الخزينة والبنوك"]);
+      if (companyWide && AccessControl.can("suppliers") && AccessControl.canViewCosts()) balances.push([money(Insights2.supplierPayablesBase(), base), "مستحقات الموردين"]);
+      if (companyWide && AccessControl.can("reports") && AccessControl.canViewCosts()) {
+        const month = Insights2.rangePnL(today().slice(0, 7) + "-01", today());
+        balances.push([money(month.revenue, base), "إيرادات الشهر"], [money(month.expense, base), "مصروفات الشهر"]);
+      }
+      const summary = balances.length ? `<div class="workspace-summary">${balances.map(([value, label]) => `<span><b>${esc(value)}</b> ${esc(label)}</span>`).join("")}</div>` : "";
       const tasks = shown.map((x) => `<tr><td><b>${esc(x.title)}</b><div class="muted text-sm">${esc(x.text)}</div></td><td>${esc(x.group)}</td><td><span class="badge ${x.level === "critical" ? "red" : x.level === "warning" ? "orange" : "gray"}">${x.level === "critical" ? "عاجل" : x.level === "warning" ? "يحتاج متابعة" : "متابعة"}</span></td><td><button class="btn small ghost" data-work-action="open" data-work-page="${esc(x.page)}" data-work-id="${esc(x.recordId || "")}">${esc(x.action || "فتح")}</button></td></tr>`);
       const shortcuts = UI5.shortcuts().map((p) => {
         const m = UI5.pageMeta(p);
         return `<button class="btn ghost" data-ui-page="${esc(p)}">${esc(m[2])}</button>`;
       }).join("");
-      return UI5.pageHeader(ws?.name || `مساحة عمل ${user?.name || ""}`, ws?.description || "الأعمال التي تحتاج متابعتك حسب صلاحياتك والفرع الحالي.", primary) + `<div class="workspace-summary"><span><b>${work.length}</b> تحتاج متابعة</span><span><b>${work.filter((x) => x.level === "critical").length}</b> عاجلة</span><span><b>${work.filter((x) => x.level === "warning").length}</b> تحتاج مراجعة</span></div><section class="workspace-daily"><div class="card-head"><h3>العمل المطلوب الآن</h3>${AccessControl.can("workcenter") ? '<button class="btn small ghost" data-ui-page="workcenter">كل الأعمال</button>' : ""}</div>${UI5.table(["المطلوب", "المجال", "الأولوية", "الإجراء"], tasks, "لا توجد أعمال عاجلة ضمن صلاحياتك حاليًا.")}</section>${!ws && shortcuts ? `<section class="workspace-shortcuts"><h3>اختصاراتي</h3>${shortcuts}</section>` : ""}${ws ? `<section class="workspace-directory"><h3>وظائف القسم</h3><div class="workspace-function-list">${modules.map((m) => `<button type="button" class="workspace-function" data-ui-page="${esc(m[0])}"><b>${esc(m[2])}</b><small>${esc(m[3] || "")}</small></button>`).join("")}</div></section>` : ""}`;
+      return UI5.pageHeader("الرئيسية", "", primary) + summary + `<section class="workspace-daily"><div class="card-head"><h3>تحتاج متابعة أو اعتماد (${work.length})</h3></div>${UI5.table(["المطلوب", "المجال", "الأولوية", "الإجراء"], tasks, "لا توجد عمليات تحتاج المتابعة.")}</section>${shortcuts ? `<section class="workspace-shortcuts"><h3>اختصاراتي</h3>${shortcuts}</section>` : ""}`;
     },
     crm() {
       return CleanPages2.crm();
@@ -27611,7 +27806,7 @@
         }
       },
       invoices: {
-        allocate: /* @__PURE__ */ __name((kind, partyId, currency, amount, date, invoiceId) => Invoices2.allocate(kind, partyId, currency, amount, date, invoiceId), "allocate"),
+        allocate: /* @__PURE__ */ __name((kind, partyId, currency, amount, date, invoiceId, partyType) => Invoices2.allocate(kind, partyId, currency, amount, date, invoiceId, partyType), "allocate"),
         refresh: /* @__PURE__ */ __name((invoice) => Invoices2.refresh(invoice), "refresh")
       },
       accounting: {
@@ -28104,6 +28299,7 @@
         save: /* @__PURE__ */ __name((render) => DB2.save(render), "save")
       },
       accounting: {
+        isProtectedAccount: /* @__PURE__ */ __name((id) => ["1200", "1210", "2100", "2200", "1400", "2400", "2410", "1150", "2150"].includes(id) || !!Accounting2.account(id)?.control || !!Accounting2.account(id)?.treasuryId, "isProtectedAccount"),
         post: /* @__PURE__ */ __name((input) => Accounting2.post(input), "post"),
         reverse: /* @__PURE__ */ __name((type, id, reason) => Accounting2.reverse(type, id, reason), "reverse")
       },
@@ -28140,7 +28336,7 @@
         post: /* @__PURE__ */ __name((input) => Accounting2.post(input), "post"),
         reverse: /* @__PURE__ */ __name((type, id, reason) => Accounting2.reverse(type, id, reason), "reverse"),
         documentStatus: /* @__PURE__ */ __name((type, id, status) => Accounting2.documentStatus(type, id, status), "documentStatus"),
-        validateTreasury: /* @__PURE__ */ __name((id, amount) => Accounting2.validateTreasury(id, amount), "validateTreasury"),
+        validateTreasury: /* @__PURE__ */ __name((id, amount, date) => Accounting2.validateTreasury(id, amount, date), "validateTreasury"),
         ensureTreasuryAccount: /* @__PURE__ */ __name((treasury) => Accounting2.ensureTreasuryAccount(treasury), "ensureTreasuryAccount")
       }
     };
