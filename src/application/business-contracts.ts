@@ -628,6 +628,7 @@ interface TourismService {
     date: string;
     status: string;
     externalCost?: BusinessNumber;
+    accountingRole?: string;
     supplierId?: string;
     customerId: string;
     agentId?: string;

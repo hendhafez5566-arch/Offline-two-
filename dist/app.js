@@ -2052,7 +2052,31 @@
         if (s.billTo === "agent" && !agent)
           throw new Error("المندوب مطلوب");
         const debtorType = s.billTo === "agent" ? "agent" : "customer", debtorId = s.billTo === "agent" ? agent.id : c.id;
+        const intermediary = s.accountingRole === "intermediary";
+        const remittance = BusinessValues.number(s.externalCost);
+        const clearingAccount = "2760";
+        if (intermediary && (!(remittance > 0) || !(s.sale > remittance) || !s.supplierId || (s.externalCostCurrency || s.costCurrency) !== s.saleCurrency || (s.saleTaxId || "TAX0") !== "TAX0" || (s.costTaxId || "TAX0") !== "TAX0")) {
+          throw new Error("الوساطة تتطلب موردًا ومبلغًا مستحقًا له أقل من إجمالي التحصيل، وبنفس العملة ودون ضريبة في هذا المسار");
+        }
         if (s.sale > 0) {
+          const lines = [{
+            description: intermediary ? "إيراد عمولة الوساطة" : s.description || s.type,
+            qty: 1,
+            price: intermediary ? s.sale - remittance : s.sale,
+            discount: 0,
+            taxId: s.saleTaxId || "TAX0",
+            accountId: "4200",
+            costCenterId: s.costCenterId
+          }];
+          if (intermediary) lines.push({
+            description: "مبلغ لحساب مقدم الخدمة",
+            qty: 1,
+            price: remittance,
+            discount: 0,
+            taxId: "TAX0",
+            accountId: clearingAccount,
+            costCenterId: s.costCenterId
+          });
           const inv = d.invoices.create({
             kind: "customer",
             partyId: debtorId,
@@ -2064,15 +2088,7 @@
             sourceType: "service",
             sourceId: s.id,
             costCenterId: s.costCenterId,
-            lines: [{
-              description: s.description || s.type,
-              qty: 1,
-              price: s.sale,
-              discount: 0,
-              taxId: s.saleTaxId || "TAX0",
-              accountId: "4200",
-              costCenterId: s.costCenterId
-            }],
+            lines,
             status: "draft"
           });
           inv.revenueAccountId = "4200";
@@ -2091,28 +2107,28 @@
             currency: s.externalCostCurrency || s.costCurrency,
             date: s.date,
             dueDate: s.supplierDueDate,
-            description: `تكلفة خارجية ${s.type}`,
+            description: intermediary ? "مستحق مقدم الخدمة عن الوساطة" : `تكلفة خارجية ${s.type}`,
             sourceType: "service",
             sourceId: s.id,
             costCenterId: s.costCenterId,
             lines: [{
-              description: `الجزء الخارجي — ${s.type}`,
+              description: intermediary ? "مبلغ مستحق لمقدم الخدمة" : `الجزء الخارجي — ${s.type}`,
               qty: 1,
               price: s.externalCost,
               discount: 0,
               taxId: s.costTaxId || "TAX0",
-              accountId: "5100",
+              accountId: intermediary ? clearingAccount : "5100",
               costCenterId: s.costCenterId
             }],
             status: "draft"
           });
-          inv.expenseAccountId = "5100";
+          inv.expenseAccountId = intermediary ? clearingAccount : "5100";
           d.invoices.post(inv);
           s.supplierInvoiceId = inv.id;
           s.supplierBillingStatus = inv.status;
         }
         s.status = "confirmed";
-        d.ensureServiceCommission(s);
+        if (!intermediary) d.ensureServiceCommission(s);
         return s;
       });
     },
@@ -3980,6 +3996,7 @@
       { id: "2500", name: "قروض وتمويلات", type: "liability", nature: "credit", parentId: "2000", posting: true },
       { id: "2600", name: "مخصصات", type: "liability", nature: "credit", parentId: "2000", posting: true },
       { id: "2700", name: "إيرادات مقدمة / مؤجلة", type: "liability", nature: "credit", parentId: "2000", posting: true },
+      { id: "2760", name: "تسوية مبالغ الوساطة", type: "liability", nature: "credit", parentId: "2000", posting: true },
       { id: "3300", name: "مسحوبات وتوزيعات الملاك", type: "equity", nature: "debit", parentId: "3000", posting: true },
       { id: "4300", name: "إيرادات تشغيلية أخرى", type: "revenue", nature: "credit", parentId: "4000", posting: true },
       { id: "4310", name: "رسوم إلغاء العملاء", type: "revenue", nature: "credit", parentId: "4000", posting: true },
@@ -4164,6 +4181,7 @@
     deferInvoiceRevenue(o) {
       return DB.atomic("deferInvoiceRevenue", () => {
         const inv = byId(DB.data.invoices, o.invoiceId), date = o.date || inv?.date || today(), recognitionDate = o.recognitionDate;
+        if (inv?.lines?.some((l) => l.accountId === "2760")) throw new Error("تأجيل مستندات تسوية الوساطة غير متاح");
         if (!inv || inv.kind !== "customer" || inv.status === "draft" || !live(inv)) throw new Error("فاتورة المبيعات غير متاحة");
         if (!recognitionDate || recognitionDate <= date) throw new Error("تاريخ الاعتراف يجب أن يكون بعد تاريخ التأجيل");
         if (DB.data.deferredRevenueSchedules.some((x2) => x2.invoiceId === inv.id && ["active", "completed"].includes(x2.status))) throw new Error("الفاتورة لها جدول إيراد مؤجل قائم");
@@ -4190,6 +4208,7 @@
     deferSupplierCost(o) {
       return DB.atomic("deferSupplierCost", () => {
         const inv = byId(DB.data.invoices, o.invoiceId), date = o.date || inv?.date || today(), recognitionDate = o.recognitionDate;
+        if (inv?.lines?.some((l) => l.accountId === "2760")) throw new Error("تأجيل مستندات تسوية الوساطة غير متاح");
         if (!inv || inv.kind !== "supplier" || inv.status === "draft" || !live(inv)) throw new Error("فاتورة المورد غير متاحة");
         if (!recognitionDate || recognitionDate <= date) throw new Error("تاريخ تحميل التكلفة يجب أن يكون بعد تاريخ الفاتورة");
         if (DB.data.deferredCostSchedules.some((x2) => x2.invoiceId === inv.id && ["active", "completed"].includes(x2.status))) throw new Error("الفاتورة لها جدول تكلفة مؤجلة قائم");
@@ -7796,10 +7815,11 @@
         const c = byId(DB2.data.customers, o.customerId);
         if (!c) throw new Error("العميل مطلوب");
         if (!DB2.data.serviceTypes.some((t) => t.active !== false && t.name === o.type)) throw new Error("اختر نوع خدمة صالح");
+        if (o.accountingRole === "intermediary" && o.inventoryMode !== "external") throw new Error("اختر التنفيذ الخارجي لخدمة الوساطة");
         const stock = typeof TourismServiceInventory !== "undefined" ? TourismServiceInventory.prepare(o) : null, agent = o.agentId ? byId(DB2.data.agents, o.agentId) : byId(DB2.data.agents, c.agentId);
         if (o.billToAgent === "yes" && !agent) throw new Error("اختر المندوب لأن المديونية محددة عليه");
         if (N(o.externalCost) > 0 && !o.supplierId) throw new Error("الجزء الذي سيتم شراؤه خارجيًا يتطلب موردًا");
-        const requested = o.status || "draft", s = { id: iid(), no: Numbering.next("service", o.date || today()), date: o.date || today(), type: o.type, customerId: c.id, supplierId: o.supplierId || "", agentId: agent?.id || "", billTo: o.billToAgent === "yes" ? "agent" : "customer", sale: N(o.sale), cost: N(o.cost), inventoryCost: N(o.inventoryCost), inventoryCostBase: N(o.inventoryCostBase), externalCost: N(o.externalCost), externalCostCurrency: o.externalCostCurrency || o.costCurrency || DB2.data.settings.baseCurrency, externalCostBase: N(o.externalCostBase), saleCurrency: o.saleCurrency || DB2.data.settings.baseCurrency, costCurrency: o.costCurrency || o.saleCurrency || DB2.data.settings.baseCurrency, saleTaxId: o.saleTaxId || "TAX0", costTaxId: o.costTaxId || "TAX0", dueDate: o.dueDate || o.date || today(), supplierDueDate: o.supplierDueDate || o.date || today(), costCenterId: o.costCenterId || "CC-TOUR", commissionMode: o.commissionMode || "auto", commissionValue: N(o.commissionValue), commissionCurrency: o.commissionCurrency || o.saleCurrency || DB2.data.settings.baseCurrency, status: "draft", billingStatus: "draft", inventoryMode: o.inventoryMode || "external", description: o.description || "", details: { country: o.country || "", applicationNo: o.applicationNo || "", pnr: o.pnr || "", ticketNo: o.ticketNo || "", airline: o.airline || "", flightNo: o.flightNo || "", route: o.route || "", checkIn: o.checkIn || "", checkOut: o.checkOut || "", hotelName: o.hotelName || "", roomType: o.roomType || "", rooms: o.rooms || "", from: o.from || "", to: o.to || "", vehicle: o.vehicle || "", passengers: o.passengers || "", serviceDate: o.serviceDate || "" }, createdAt: now() };
+        const requested = o.status || "draft", s = { id: iid(), no: Numbering.next("service", o.date || today()), date: o.date || today(), type: o.type, customerId: c.id, supplierId: o.supplierId || "", agentId: agent?.id || "", billTo: o.billToAgent === "yes" ? "agent" : "customer", accountingRole: o.accountingRole === "intermediary" ? "intermediary" : "principal", sale: N(o.sale), cost: N(o.cost), inventoryCost: N(o.inventoryCost), inventoryCostBase: N(o.inventoryCostBase), externalCost: N(o.externalCost), externalCostCurrency: o.externalCostCurrency || o.costCurrency || DB2.data.settings.baseCurrency, externalCostBase: N(o.externalCostBase), saleCurrency: o.saleCurrency || DB2.data.settings.baseCurrency, costCurrency: o.costCurrency || o.saleCurrency || DB2.data.settings.baseCurrency, saleTaxId: o.saleTaxId || "TAX0", costTaxId: o.costTaxId || "TAX0", dueDate: o.dueDate || o.date || today(), supplierDueDate: o.supplierDueDate || o.date || today(), costCenterId: o.costCenterId || "CC-TOUR", commissionMode: o.commissionMode || "auto", commissionValue: N(o.commissionValue), commissionCurrency: o.commissionCurrency || o.saleCurrency || DB2.data.settings.baseCurrency, status: "draft", billingStatus: "draft", inventoryMode: o.inventoryMode || "external", description: o.description || "", details: { country: o.country || "", applicationNo: o.applicationNo || "", pnr: o.pnr || "", ticketNo: o.ticketNo || "", airline: o.airline || "", flightNo: o.flightNo || "", route: o.route || "", checkIn: o.checkIn || "", checkOut: o.checkOut || "", hotelName: o.hotelName || "", roomType: o.roomType || "", rooms: o.rooms || "", from: o.from || "", to: o.to || "", vehicle: o.vehicle || "", passengers: o.passengers || "", serviceDate: o.serviceDate || "" }, createdAt: now() };
         DB2.data.services.unshift(s);
         if (stock) TourismServiceInventory.bind(s, stock);
         if (requested !== "draft") this.confirmService(s.id);
@@ -7818,9 +7838,10 @@
       }
       if (s.status !== "draft") throw new Error("البيانات المالية لا تعدل بعد الترحيل؛ استخدم الإلغاء/التصحيح");
       if (typeof TourismServiceInventory !== "undefined") TourismServiceInventory.release(s.id, "إعادة ربط مسودة الخدمة");
+      if (o.accountingRole === "intermediary" && o.inventoryMode !== "external") throw new Error("اختر التنفيذ الخارجي لخدمة الوساطة");
       const stock = typeof TourismServiceInventory !== "undefined" ? TourismServiceInventory.prepare(o, s.id) : null;
       if (N(o.externalCost) > 0 && !o.supplierId) throw new Error("الجزء الخارجي من التكلفة يتطلب موردًا");
-      Object.assign(s, { type: o.type, customerId: o.customerId, supplierId: o.supplierId || "", agentId: o.agentId || "", billTo: o.billToAgent === "yes" ? "agent" : "customer", sale: N(o.sale), cost: N(o.cost), inventoryCost: N(o.inventoryCost), inventoryCostBase: N(o.inventoryCostBase), externalCost: N(o.externalCost), externalCostCurrency: o.externalCostCurrency || o.costCurrency || DB2.data.settings.baseCurrency, externalCostBase: N(o.externalCostBase), saleCurrency: o.saleCurrency, costCurrency: o.costCurrency, saleTaxId: o.saleTaxId || "TAX0", costTaxId: o.costTaxId || "TAX0", dueDate: o.dueDate || s.date, supplierDueDate: o.supplierDueDate || s.date, costCenterId: o.costCenterId || "CC-TOUR", commissionMode: o.commissionMode || "auto", commissionValue: N(o.commissionValue), commissionCurrency: o.commissionCurrency || o.saleCurrency || DB2.data.settings.baseCurrency, inventoryMode: o.inventoryMode || "external", inventorySource: null, description: o.description || "", details: { ...s.details, ...o } });
+      Object.assign(s, { type: o.type, customerId: o.customerId, supplierId: o.supplierId || "", agentId: o.agentId || "", billTo: o.billToAgent === "yes" ? "agent" : "customer", accountingRole: o.accountingRole === "intermediary" ? "intermediary" : "principal", sale: N(o.sale), cost: N(o.cost), inventoryCost: N(o.inventoryCost), inventoryCostBase: N(o.inventoryCostBase), externalCost: N(o.externalCost), externalCostCurrency: o.externalCostCurrency || o.costCurrency || DB2.data.settings.baseCurrency, externalCostBase: N(o.externalCostBase), saleCurrency: o.saleCurrency, costCurrency: o.costCurrency, saleTaxId: o.saleTaxId || "TAX0", costTaxId: o.costTaxId || "TAX0", dueDate: o.dueDate || s.date, supplierDueDate: o.supplierDueDate || s.date, costCenterId: o.costCenterId || "CC-TOUR", commissionMode: o.commissionMode || "auto", commissionValue: N(o.commissionValue), commissionCurrency: o.commissionCurrency || o.saleCurrency || DB2.data.settings.baseCurrency, inventoryMode: o.inventoryMode || "external", inventorySource: null, description: o.description || "", details: { ...s.details, ...o } });
       if (stock) TourismServiceInventory.bind(s, stock);
       return s;
     },
@@ -7869,6 +7890,10 @@
       if (inv.id === s.supplierInvoiceId) s.supplierBillingStatus = inv.status;
     },
     confirmService(id) {
+      if (byId(DB2.data.services, id)?.accountingRole === "intermediary") {
+        const account = Accounting2.account("2760");
+        if (!account?.system || account.type !== "liability" || account.posting === false || account.active === false) throw new Error("حساب تسوية الوساطة 2760 غير متاح");
+      }
       return TourismWorkflows.confirmService(composeLegacyTourismDeps(this), id);
     },
     cancelService(id, reason) {
@@ -11468,6 +11493,15 @@
   };
 
   // src/reports/reports.ts
+  function reportedSales(inv, from, to) {
+    const adjustments = DB2.data.invoiceAdjustments.filter((a) => live(a) && a.invoiceId === inv.id && (!from || a.date >= from) && (!to || a.date <= to));
+    if (!inv.lines?.some((line) => line.accountId === "2760")) {
+      return (Invoices2.total(inv) + adjustments.reduce((sum, a) => sum + N(a.effect), 0)) * N(inv.baseRate);
+    }
+    const adjustmentIds = new Set(adjustments.map((a) => a.id));
+    return Accounting2.lines(from, to).filter((line) => line.accountId === "4200" && (line.refType === "invoice" && line.refId === inv.id || line.refType === "invoice-adjustment" && adjustmentIds.has(line.refId))).reduce((sum, line) => sum + N(line.baseCredit) - N(line.baseDebit), 0);
+  }
+  __name(reportedSales, "reportedSales");
   var Reports = {
     partyTransactionOptions(o = {}) {
       return PartyTransactions.options(o);
@@ -11535,8 +11569,8 @@
         title = "ربحية الخدمات";
         headers = ["الخدمة", "النوع", "العميل", "البيع", "التكلفة", "الربح"];
         for (const x of DB2.data.services.filter((x2) => branchOk(x2) && live(x2) && (!from || x2.date >= from) && (!to || x2.date <= to))) {
-          const p = Currency2.toBase(x.sale, x.saleCurrency, x.date) - Currency2.toBase(x.cost, x.costCurrency, x.date);
-          rows.push([x.no, x.type, Actions.partyName("customer", x.customerId), money(x.sale, x.saleCurrency), money(x.cost, x.costCurrency), money(p, base)]);
+          const broker = x.accountingRole === "intermediary", sale = broker ? N(x.sale) - N(x.externalCost) : x.sale, cost = broker ? 0 : x.cost, p = Currency2.toBase(sale, x.saleCurrency, x.date) - Currency2.toBase(cost, x.costCurrency || x.saleCurrency, x.date);
+          rows.push([x.no, x.type, Actions.partyName("customer", x.customerId), money(sale, x.saleCurrency), money(cost, x.costCurrency || x.saleCurrency), money(p, base)]);
         }
       } else if (type === "commissions") {
         title = "تقرير العمولات";
@@ -11601,7 +11635,7 @@
           const k = inv.partyId;
           map[k] ?? (map[k] = { count: 0, total: 0 });
           map[k].count++;
-          map[k].total += Invoices2.total(inv) * N(inv.baseRate) + DB2.data.invoiceAdjustments.filter((a) => live(a) && a.invoiceId === inv.id && (!from || a.date >= from) && (!to || a.date <= to)).reduce((z, a) => z + N(a.effect) * N(inv.baseRate), 0);
+          map[k].total += reportedSales(inv, from, to);
         }
         for (const [k, v] of Object.entries(map)) rows.push([Actions.partyName("customer", k), v.count, money(v.total, base)]);
       } else if (type === "salesAgent") {
@@ -11612,14 +11646,14 @@
           const k = inv.partyId;
           map[k] ?? (map[k] = { count: 0, total: 0 });
           map[k].count++;
-          map[k].total += Invoices2.total(inv) * N(inv.baseRate) + DB2.data.invoiceAdjustments.filter((a) => live(a) && a.invoiceId === inv.id && (!from || a.date >= from) && (!to || a.date <= to)).reduce((z, a) => z + N(a.effect) * N(inv.baseRate), 0);
+          map[k].total += reportedSales(inv, from, to);
         }
         for (const [k, v] of Object.entries(map)) rows.push([Actions.partyName("agent", k), v.count, money(v.total, base)]);
       } else if (type === "supplierCosts") {
         title = "تكاليف الموردين";
         headers = ["المورد", "عدد الفواتير", "التكلفة بالعملة الأساسية"];
         const map = {};
-        for (const inv of DB2.data.invoices.filter((i) => branchOk(i) && i.kind === "supplier" && live(i) && i.status !== "draft" && (!from || i.date >= from) && (!to || i.date <= to))) {
+        for (const inv of DB2.data.invoices.filter((i) => branchOk(i) && i.kind === "supplier" && live(i) && i.status !== "draft" && !i.lines?.some((l) => l.accountId === "2760") && (!from || i.date >= from) && (!to || i.date <= to))) {
           const k = inv.partyId;
           map[k] ?? (map[k] = { count: 0, total: 0 });
           map[k].count++;
@@ -16509,7 +16543,7 @@
       FormsDocument.getElementById("modalSubtitle").textContent = financialLocked ? "الأثر المالي مقفول بعد الترحيل؛ التفاصيل التشغيلية فقط قابلة للتعديل." : "ابحث عن الأطراف مباشرة، وحدد عمولة الخدمة إن وجدت.";
       FormsDocument.getElementById("modalIcon").innerHTML = icon("services");
       FormsDocument.getElementById("modalSubmitText").textContent = "حفظ الخدمة";
-      FormsDocument.getElementById("modalBody").innerHTML = `<div class="form-grid"><div class="field"><label>التاريخ</label><input name="date" type="date" value="${s?.date || today()}" ${s ? "readonly" : ""}></div><div class="field"><label>نوع الخدمة</label><select name="type" data-form-service-fields="1" ${financialLocked ? "disabled" : ""}>${typeItems.map((x) => `<option value="${esc(x.value)}" ${x.value === s?.type ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div>${this.picker("customerId", "العميل", "customer", customerValue, { placeholder: "اكتب اسم العميل أو كوده أو هاتفه...", required: true, disabled: financialLocked })}${this.picker("supplierId", "المورد", "supplier", supplierValue, { placeholder: "ابحث عن المورد...", required: false, disabled: financialLocked })}${financialLocked ? "" : `<div class="field"><label>سعر البيع</label><input name="sale" type="number" min="0" value="${s?.sale || 0}"></div><div class="field"><label>عملة البيع</label><select name="saleCurrency">${cur.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.saleCurrency || FormDefinitionQueries.baseCurrency(formDeps())) ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>تكلفة الشراء الخارجي (إن وجد)</label><input name="cost" type="number" min="0" value="${s?.externalCost ?? s?.cost ?? 0}"></div><div class="field"><label>عملة الشراء الخارجي</label><select name="costCurrency">${cur.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.externalCostCurrency || s?.costCurrency || FormDefinitionQueries.baseCurrency(formDeps())) ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div>${!s ? `<div class="field"><label>الحفظ</label><select name="status"><option value="draft">مسودة</option><option value="confirmed">تأكيد وترحيل</option></select></div>` : ""}`}</div><div class="field mt-16"><label>البيان / ملاحظات</label><textarea name="description">${esc(s?.description || "")}</textarea></div><details class="form-section mt-16"><summary>المورد والمندوب والتعاقدات وتفاصيل الخدمة</summary>
+      FormsDocument.getElementById("modalBody").innerHTML = `<div class="form-grid"><div class="field"><label>التاريخ</label><input name="date" type="date" value="${s?.date || today()}" ${s ? "readonly" : ""}></div><div class="field"><label>نوع الخدمة</label><select name="type" data-form-service-fields="1" ${financialLocked ? "disabled" : ""}>${typeItems.map((x) => `<option value="${esc(x.value)}" ${x.value === s?.type ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div>${this.picker("customerId", "العميل", "customer", customerValue, { placeholder: "اكتب اسم العميل أو كوده أو هاتفه...", required: true, disabled: financialLocked })}${this.picker("supplierId", "المورد", "supplier", supplierValue, { placeholder: "ابحث عن المورد...", required: false, disabled: financialLocked })}${financialLocked ? "" : `<div class="field"><label>صفة الشركة في المعاملة</label><select name="accountingRole"><option value="principal">مقدم الخدمة</option><option value="intermediary" ${s?.accountingRole === "intermediary" ? "selected" : ""}>وسيط</option></select></div><div class="field"><label>سعر البيع</label><input name="sale" type="number" min="0" value="${s?.sale || 0}"></div><div class="field"><label>عملة البيع</label><select name="saleCurrency">${cur.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.saleCurrency || FormDefinitionQueries.baseCurrency(formDeps())) ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>تكلفة الشراء أو المبلغ المستحق للمورد في الوساطة</label><input name="cost" type="number" min="0" value="${s?.externalCost ?? s?.cost ?? 0}"></div><div class="field"><label>عملة الشراء الخارجي</label><select name="costCurrency">${cur.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.externalCostCurrency || s?.costCurrency || FormDefinitionQueries.baseCurrency(formDeps())) ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div>${!s ? `<div class="field"><label>الحفظ</label><select name="status"><option value="draft">مسودة</option><option value="confirmed">تأكيد وترحيل</option></select></div>` : ""}`}</div><div class="field mt-16"><label>البيان / ملاحظات</label><textarea name="description">${esc(s?.description || "")}</textarea></div><details class="form-section mt-16"><summary>المورد والمندوب والتعاقدات وتفاصيل الخدمة</summary>
  <div class="form-grid"><div class="field"><label>مصدر التنفيذ</label><select name="inventoryMode" ${financialLocked ? "disabled" : ""}><option value="auto" ${s?.inventoryMode === "auto" ? "selected" : ""}>تلقائي — استخدم مخزون الشركة أولًا</option><option value="inventory" ${s?.inventoryMode === "inventory" ? "selected" : ""}>من مخزون/تعاقد الشركة فقط</option><option value="external" ${!s?.inventoryMode || s.inventoryMode === "external" ? "selected" : ""}>شراء خارجي من مورد</option></select></div><div class="field"><label>التعاقد/المخزون — اختياري</label><select id="serviceInventoryContract" name="inventoryContractId" ${financialLocked ? "disabled" : ""}>${typeof TourismServiceInventory !== "undefined" ? TourismServiceInventory.optionsHtml(s?.type || typeItems[0]?.value || "", s?.inventorySource?.contractId || "") : '<option value="">تلقائي</option>'}</select></div>${this.picker("agentId", "المندوب", "agent", agentValue, { placeholder: "ابحث عن المندوب...", required: false, disabled: financialLocked })}<div class="field"><label>المديونية</label><select name="billToAgent" ${financialLocked ? "disabled" : ""}><option value="no" ${s?.billTo !== "agent" ? "selected" : ""}>على العميل</option><option value="yes" ${s?.billTo === "agent" ? "selected" : ""}>على المندوب</option></select></div>${financialLocked ? "" : `<div class="field"><label>ضريبة البيع</label><select name="saleTaxId">${this.taxItems("sales").map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.saleTaxId || "TAX0") ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>استحقاق العميل</label><input name="dueDate" type="date" value="${s?.dueDate || today()}"></div><div class="field"><label>ضريبة التكلفة</label><select name="costTaxId">${this.taxItems("purchase").map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.costTaxId || "TAX0") ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>استحقاق المورد</label><input name="supplierDueDate" type="date" value="${s?.supplierDueDate || today()}"></div><div class="field"><label>مركز التكلفة</label><select name="costCenterId"><option value="">بدون</option>${cc.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.costCenterId || "CC-TOUR") ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div><div class="field"><label>طريقة عمولة المندوب</label><select name="commissionMode"><option value="auto" ${(s?.commissionMode || "auto") === "auto" ? "selected" : ""}>تلقائي حسب قاعدة المندوب</option><option value="fixed" ${s?.commissionMode === "fixed" ? "selected" : ""}>مبلغ ثابت لهذه الخدمة</option><option value="percent" ${s?.commissionMode === "percent" ? "selected" : ""}>نسبة من سعر البيع</option><option value="none" ${s?.commissionMode === "none" ? "selected" : ""}>بدون عمولة</option></select></div><div class="field"><label>قيمة / نسبة العمولة</label><input name="commissionValue" type="number" min="0" step="0.01" value="${s?.commissionValue || 0}"><div class="field-hint">تُستخدم فقط عند اختيار مبلغ ثابت أو نسبة.</div></div><div class="field"><label>عملة العمولة</label><select name="commissionCurrency">${cur.map((x) => `<option value="${esc(x.value)}" ${x.value === (s?.commissionCurrency || s?.saleCurrency || FormDefinitionQueries.baseCurrency(formDeps())) ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div>`}</div>
  <div id="serviceDynamic" class="form-grid"></div>
  </details>${financialLocked ? `<div class="form-intro mt-12">حالة فاتورة العميل: <b>${sl(s?.billingStatus || FormDefinitionQueries.invoice(formDeps(), s?.customerInvoiceId)?.status || "-")}</b>${s?.commissionId ? ` • العمولة: <b>${sl(FormDefinitionQueries.commission(formDeps(), s.commissionId)?.status || "pending")}</b>` : ""}</div>` : ""}`;
@@ -22826,7 +22860,7 @@
       if (id && !p)
         return UmrahCore_UI2.toast("البرنامج غير موجود");
       if (p && !ActionPolicy.canEdit("umrahProgram", p)) return UmrahCore_UI2.toast(ActionPolicy.reason("umrahProgram", p), "warning");
-      const req = UmrahCore_Ops2.programRequirements(p || { programType: "umrah" }), team = p?.team || {}, ck = /* @__PURE__ */ __name((k) => req[k] ? "checked" : "", "ck");
+      const req = p ? UmrahCore_Ops2.programRequirements(p) : {}, team = p?.team || {}, ck = /* @__PURE__ */ __name((k) => req[k] ? "checked" : "", "ck");
       const body = `
         <div class="form-grid three"><div class="field"><label>اسم البرنامج</label><input name="name" value="${UmrahCore_esc(p?.name || "")}" required></div><div class="field"><label>نوع البرنامج</label><select name="programType"><option value="umrah" ${p?.programType !== "hajj" ? "selected" : ""}>عمرة</option><option value="hajj" ${p?.programType === "hajj" ? "selected" : ""}>حج</option></select></div><div class="field"><label>السفر</label><input name="departureDate" type="date" value="${p?.departureDate || UmrahCore_monthsAdd(UmrahCore_today(), 1)}" required></div><div class="field"><label>العودة</label><input name="returnDate" type="date" value="${p?.returnDate || UmrahCore_dateAdd(UmrahCore_monthsAdd(UmrahCore_today(), 1), 9)}" required></div><div class="field"><label>السعة</label><input name="capacity" type="number" min="1" value="${p?.capacity || 45}"></div><div class="field"><label>العملة</label><select name="currency">${UmrahCore_currencyOptions2(p?.currency || UmrahCore_DB2.data.settings.defaultCurrency)}</select></div></div>
         <div class="form-section"><h3>أسعار البيع للفرد</h3><div class="form-grid three">${[["priceSingle", "فردي", "single"], ["priceDouble", "ثنائي", "double"], ["priceTriple", "ثلاثي", "triple"], ["priceQuad", "رباعي", "quad"], ["priceQuint", "خماسي", "quint"], ["childBed", "طفل بسرير", "childBed"], ["childNoBed", "طفل بدون سرير", "childNoBed"], ["infant", "رضيع", "infant"]].map(([n, l, k]) => `<div class="field"><label>${l}</label><input name="${n}" type="number" min="0" value="${UmrahCore_N(p?.pricing?.[k])}"></div>`).join("")}</div></div>
@@ -24830,10 +24864,10 @@
         toast(e.message, "error");
       }
     },
-    confirmBooking(id) {
+    async confirmBooking(id) {
       try {
         const execute = DocumentWorkflows.prepareConfirmBooking(composeLegacyActionDeps(), id);
-        execute();
+        await Store.atomicAsync("confirmBooking", async () => execute(), { strict: true });
         toast("تم تأكيد الحجز وترحيله");
       } catch (e) {
         toast(e.message, "error");
@@ -24862,18 +24896,18 @@
     cancelBooking(id) {
       try {
         const execute = DocumentWorkflows.prepareCancelBooking(composeLegacyActionDeps(), id);
-        UI5.reasonAction("إلغاء الحجز", "سيتم عكس الأثر المحاسبي المسموح به مع الاحتفاظ بالتاريخ.", (r) => {
-          execute(r);
+        UI5.reasonAction("إلغاء الحجز", "سيتم عكس الأثر المحاسبي المسموح به مع الاحتفاظ بالتاريخ.", async (r) => {
+          await Store.atomicAsync("cancelBooking", async () => execute(r), { strict: true });
           toast("تم الإلغاء والعكس المحاسبي");
         });
       } catch (e) {
         toast(e.message, "error");
       }
     },
-    confirmService(id) {
+    async confirmService(id) {
       try {
         const execute = DocumentWorkflows.prepareConfirmService(composeLegacyActionDeps(), id);
-        execute();
+        await Store.atomicAsync("confirmService", async () => execute(), { strict: true });
         toast("تم تأكيد الخدمة وترحيلها");
       } catch (e) {
         toast(e.message, "error");
@@ -24902,8 +24936,8 @@
     cancelService(id) {
       try {
         const execute = DocumentWorkflows.prepareCancelService(composeLegacyActionDeps(), id);
-        UI5.reasonAction("إلغاء الخدمة", "سيتم عكس المستندات والقيود المرتبطة حسب الحالة.", (r) => {
-          execute(r);
+        UI5.reasonAction("إلغاء الخدمة", "سيتم عكس المستندات والقيود المرتبطة حسب الحالة.", async (r) => {
+          await Store.atomicAsync("cancelService", async () => execute(r), { strict: true });
           toast("تم إلغاء الخدمة وعكس المستندات");
         });
       } catch (e) {
@@ -24924,8 +24958,8 @@
     voidReceipt(id) {
       try {
         const execute = DocumentWorkflows.prepareVoidReceipt(composeLegacyActionDeps(), id);
-        UI5.reasonAction("عكس سند القبض", "سيتم إنشاء عكس محاسبي مع بقاء السند الأصلي.", (r) => {
-          execute(r);
+        UI5.reasonAction("عكس سند القبض", "سيتم إنشاء عكس محاسبي مع بقاء السند الأصلي.", async (r) => {
+          await Store.atomicAsync("voidReceipt", async () => execute(r), { strict: true });
           toast("تم عكس السند");
         });
       } catch (e) {
@@ -24935,8 +24969,8 @@
     voidPayment(id) {
       try {
         const execute = DocumentWorkflows.prepareVoidPayment(composeLegacyActionDeps(), id);
-        UI5.reasonAction("عكس سند الصرف", "سيتم إنشاء عكس محاسبي مع بقاء السند الأصلي.", (r) => {
-          execute(r);
+        UI5.reasonAction("عكس سند الصرف", "سيتم إنشاء عكس محاسبي مع بقاء السند الأصلي.", async (r) => {
+          await Store.atomicAsync("voidPayment", async () => execute(r), { strict: true });
           toast("تم عكس السند");
         });
       } catch (e) {
@@ -24946,18 +24980,18 @@
     reverseInvoiceAdjustment(id) {
       try {
         const execute = DocumentWorkflows.prepareReverseInvoiceAdjustment(composeLegacyActionDeps(), id);
-        UI5.reasonAction("عكس إشعار الفاتورة", "اكتب سبب العكس.", (r) => {
-          execute(r);
+        UI5.reasonAction("عكس إشعار الفاتورة", "اكتب سبب العكس.", async (r) => {
+          await Store.atomicAsync("reverseInvoiceAdjustment", async () => execute(r), { strict: true });
           toast("تم عكس الإشعار");
         });
       } catch (e) {
         toast(e.message, "error");
       }
     },
-    postInvoice(id) {
+    async postInvoice(id) {
       try {
         const execute = DocumentWorkflows.preparePostInvoice(composeLegacyActionDeps(), id);
-        execute();
+        await Store.atomicAsync("postInvoice", async () => execute(), { strict: true });
         toast("تم ترحيل الفاتورة");
       } catch (e) {
         toast(e.message, "error");
@@ -24966,8 +25000,8 @@
     cancelInvoice(id) {
       try {
         const execute = DocumentWorkflows.prepareCancelInvoice(composeLegacyActionDeps(), id);
-        UI5.reasonAction("إلغاء الفاتورة", "سيتم عكس الفاتورة محاسبيًا مع الاحتفاظ بالمستند الأصلي.", (r) => {
-          execute(r);
+        UI5.reasonAction("إلغاء الفاتورة", "سيتم عكس الفاتورة محاسبيًا مع الاحتفاظ بالمستند الأصلي.", async (r) => {
+          await Store.atomicAsync("cancelInvoice", async () => execute(r), { strict: true });
           toast("تم إلغاء الفاتورة وعكسها");
         });
       } catch (e) {

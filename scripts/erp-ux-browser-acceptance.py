@@ -109,6 +109,25 @@ async def main():
                 const service = DB.data.services.find(x=>x.description==='خدمة اختبار شراء مباشر');
                 check(service&&service.customerInvoiceId&&service.supplierInvoiceId,'direct purchase creates customer and supplier invoices');
                 check(DB.data.purchaseOrders.length===ordersBefore,'direct purchase skipped purchase order');
+                const simpleProgram = DB.data.umrahPrograms.find(p=>p.name==='برنامج قبول محاسبي');
+                UmrahCore_Ops.setProgramStatus(simpleProgram.id,'open');
+                check(simpleProgram.status==='open'&&!DB.data.umrahProgramSegments.some(segment=>segment.programId===simpleProgram.id),'simple program opens without operating segments');
+                const netBefore=Accounting.accountBalance('4200').net,expenseBefore=Accounting.accountBalance('5100').net;
+                const brokerage=Transactions.addService({type:service.type,customerId:customer.id,supplierId:supplier.id,
+                    accountingRole:'intermediary',inventoryMode:'external',status:'confirmed',sale:20000,cost:18000,
+                    saleCurrency:'EGP',costCurrency:'EGP',date});
+                const collecting=DB.data.invoices.find(i=>i.id===brokerage.customerInvoiceId);
+                const payable=DB.data.invoices.find(i=>i.id===brokerage.supplierInvoiceId);
+                check(Invoices.total(collecting)===20000&&Invoices.total(payable)===18000,'brokerage creates linked collection and payable documents');
+                check(Accounting.accountBalance('4200').net-netBefore===-2000&&Accounting.accountBalance('5100').net===expenseBefore,'only brokerage fee reaches profit and loss');
+                check(Accounting.accountBalance('2760').net===0&&!brokerage.commissionId,'clearing balances and commission is not duplicated');
+                const collection=Transactions.addReceipt({date,partyType:'customer',partyId:customer.id,treasuryId:treasury.id,invoiceId:collecting.id,currency:'EGP',amount:20000});
+                const remittance=Transactions.addPayment({date,partyType:'supplier',partyId:supplier.id,treasuryId:treasury.id,invoiceId:payable.id,currency:'EGP',amount:18000});
+                check(Invoices.remaining(collecting)===0&&Invoices.remaining(payable)===0,'brokerage documents settle in full separately');
+                Transactions.voidPayment(remittance.id,'عكس سداد الوساطة');
+                Transactions.voidReceipt(collection.id,'عكس تحصيل الوساطة');
+                Transactions.cancelService(brokerage.id,'إلغاء اختبار الوساطة');
+                check(Accounting.accountBalance('4200').net===netBefore&&Accounting.accountBalance('2760').net===0,'brokerage cancellation reverses net revenue and clearing');
                 UI.openPage('umrah-bookings');
                 check(!!document.querySelector('#pages [data-umrah-wizard-start]'),'booking opens from list');
                 UI.openPage('umrah-costing');

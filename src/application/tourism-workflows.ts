@@ -20,11 +20,28 @@ const TourismWorkflows = {
             if (s.billTo === 'agent' && !agent)
                 throw new Error('المندوب مطلوب');
             const debtorType = s.billTo === 'agent' ? 'agent' : 'customer', debtorId = s.billTo === 'agent' ? agent.id : c.id;
+            const intermediary = s.accountingRole === 'intermediary';
+            const remittance = BusinessValues.number(s.externalCost);
+            const clearingAccount = '2760';
+            if (intermediary && (!(remittance > 0) || !(s.sale > remittance) || !s.supplierId ||
+                (s.externalCostCurrency || s.costCurrency) !== s.saleCurrency ||
+                (s.saleTaxId || 'TAX0') !== 'TAX0' || (s.costTaxId || 'TAX0') !== 'TAX0')) {
+                throw new Error('الوساطة تتطلب موردًا ومبلغًا مستحقًا له أقل من إجمالي التحصيل، وبنفس العملة ودون ضريبة في هذا المسار');
+            }
             if (s.sale > 0) {
+                const lines = [{
+                    description: intermediary ? 'إيراد عمولة الوساطة' : s.description || s.type,
+                    qty: 1, price: intermediary ? s.sale - remittance : s.sale,
+                    discount: 0, taxId: s.saleTaxId || 'TAX0', accountId: '4200', costCenterId: s.costCenterId
+                }];
+                if (intermediary) lines.push({
+                    description: 'مبلغ لحساب مقدم الخدمة', qty: 1, price: remittance,
+                    discount: 0, taxId: 'TAX0', accountId: clearingAccount, costCenterId: s.costCenterId
+                });
                 const inv: BusinessInvoice = d.invoices.create({
-                    kind: 'customer', partyId: debtorId, partyType: debtorType, currency: s.saleCurrency, date: s.date, dueDate: s.dueDate, description: `${s.type} — ${c.name}`, sourceType: 'service', sourceId: s.id, costCenterId: s.costCenterId, lines: [{
-                            description: s.description || s.type, qty: 1, price: s.sale, discount: 0, taxId: s.saleTaxId || 'TAX0', accountId: '4200', costCenterId: s.costCenterId
-                        }], status: 'draft'
+                    kind: 'customer', partyId: debtorId, partyType: debtorType, currency: s.saleCurrency,
+                    date: s.date, dueDate: s.dueDate, description: `${s.type} — ${c.name}`,
+                    sourceType: 'service', sourceId: s.id, costCenterId: s.costCenterId, lines, status: 'draft'
                 });
                 inv.revenueAccountId = '4200';
                 d.invoices.post(inv);
@@ -36,17 +53,17 @@ const TourismWorkflows = {
                 if (!sp)
                     throw new Error('المورد الخارجي غير موجود');
                 const inv: BusinessInvoice = d.invoices.create({
-                    kind: 'supplier', partyId: sp.id, partyType: 'supplier', currency: s.externalCostCurrency || s.costCurrency, date: s.date, dueDate: s.supplierDueDate, description: `تكلفة خارجية ${s.type}`, sourceType: 'service', sourceId: s.id, costCenterId: s.costCenterId, lines: [{
-                            description: `الجزء الخارجي — ${s.type}`, qty: 1, price: s.externalCost, discount: 0, taxId: s.costTaxId || 'TAX0', accountId: '5100', costCenterId: s.costCenterId
+                    kind: 'supplier', partyId: sp.id, partyType: 'supplier', currency: s.externalCostCurrency || s.costCurrency, date: s.date, dueDate: s.supplierDueDate, description: intermediary ? 'مستحق مقدم الخدمة عن الوساطة' : `تكلفة خارجية ${s.type}`, sourceType: 'service', sourceId: s.id, costCenterId: s.costCenterId, lines: [{
+                            description: intermediary ? 'مبلغ مستحق لمقدم الخدمة' : `الجزء الخارجي — ${s.type}`, qty: 1, price: s.externalCost, discount: 0, taxId: s.costTaxId || 'TAX0', accountId: intermediary ? clearingAccount : '5100', costCenterId: s.costCenterId
                         }], status: 'draft'
                 });
-                inv.expenseAccountId = '5100';
+                inv.expenseAccountId = intermediary ? clearingAccount : '5100';
                 d.invoices.post(inv);
                 s.supplierInvoiceId = inv.id;
                 s.supplierBillingStatus = inv.status;
             }
             s.status = 'confirmed';
-            d.ensureServiceCommission(s);
+            if (!intermediary) d.ensureServiceCommission(s);
             return s;
         });
     },
