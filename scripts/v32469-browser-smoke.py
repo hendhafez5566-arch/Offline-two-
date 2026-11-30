@@ -30,9 +30,16 @@ async def main():
     # Section navigation groups must respond to actual pointer/click events.
     await page.evaluate("UI.openWorkspace('umrah');UI.setSidebarOpen(false)")
     await page.wait_for_timeout(80)
+    tourism_routes=[]
+    for target in ['umrah-programs','umrah-bookings','umrah-travelers','services']:
+      direct=page.locator(f'#pages .section-navigation > button[data-workspace-page="{target}"]')
+      await direct.click()
+      tourism_routes.append(await page.evaluate("UI.current"))
+    checks['tourismTabsNavigate']=tourism_routes==['umrah-programs','umrah-bookings','umrah-travelers','services']
+    await page.evaluate("UI.openWorkspace('finance')")
     groups=page.locator('#pages details.section-nav-group')
     n=await groups.count()
-    checks['umrahGroups']=n>=4
+    checks['financeGroups']=n>=4
     opened=0; navigated=0
     for i in range(n):
       g=groups.nth(i); summary=g.locator('summary')
