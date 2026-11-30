@@ -67,6 +67,8 @@ async def main():
                     treasuryId:treasury.id,invoiceId:cost.id,currency:'EGP',amount:10000});
                 check(Invoices.remaining(cost)===25000,'supplier payment leaves 25,000');
                 check(Commercial.programProfit(program.id).profit===15000,'posted program profit 15,000');
+                const comparison = CommercialPages.programProfitability();
+                check(comparison.includes(program.name)&&comparison.includes('ربح متوقع')&&comparison.includes('ربح محقق'),'program comparison shows forecast and posted profit');
                 check(Accounting.treasuryBalance(treasury.id)===120000,'cash from receipt and payment');
                 Transactions.voidReceipt(receipt.id,'عكس سند الاختبار');
                 check(Invoices.remaining(sale)===50000,'reversing receipt restores balance');

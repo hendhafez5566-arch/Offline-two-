@@ -23897,7 +23897,7 @@
       return Pages.head("الخزينة والبنوك", "كل وظيفة في تبويبها بدل خلط الخزن والتحويلات والجرد والمطابقة في شاشة واحدة.", buttons) + body;
     },
     reports() {
-      const groups = [["القوائم المالية", [["income", "قائمة الدخل", "الإيرادات والمصروفات وصافي النتيجة"], ["balance", "الميزانية", "الأصول والخصوم وحقوق الملكية"], ["cashflow", "التدفقات النقدية", "تشغيلي / استثماري / تمويلي"], ["gl", "الأستاذ العام", "حركة الحسابات"], ["journals", "القيود", "سجل القيود"]]], ["العملاء والموردون", [["partyTransactions", "تفاصيل التعاملات", "كشف الحساب مع تصفية تلقائية حسب تعاملات الطرف الفعلية"], ["arAging", "أعمار العملاء", "المستحقات حسب العمر"], ["apAging", "أعمار الموردين", "الالتزامات حسب العمر"], ["salesCustomer", "المبيعات حسب العميل", "تجميع المبيعات"], ["salesAgent", "المبيعات حسب المندوب", "مبيعات المندوبين"], ["supplierCosts", "تكاليف الموردين", "تكاليف حسب المورد"]]], ["الخزينة والضرائب", [["collections", "التحصيلات", "سندات القبض"], ["payments", "المدفوعات", "سندات الصرف"], ["treasuryDaily", "الحركة اليومية للخزن", "وارد وصادر"], ["tax", "ملخص الضرائب", "المخرجات والمدخلات"], ["taxDetail", "تفاصيل الضرائب", "تفاصيل الفواتير"]]], ["الحج والعمرة", [["travelers", "المسافرون", "الجوازات والتأشيرات"], ["bookings", "الحجوزات", "حالات الحجوزات"], ["programOccupancy", "إشغال البرامج", "السعة والمتاح"], ["programProfitability", "ربحية البرامج", "الربحية من الأستاذ العام"], ["passportExpiry", "انتهاء الجوازات", "متابعة الصلاحية"], ["visaStatus", "حالات التأشيرات", "حالة كل مسافر"]]], ["الإدارة والتحليل", [["serviceProfit", "ربحية الخدمات", "بيع وتكلفة وربح"], ["commissions", "العمولات", "عمولات المندوبين"], ["expenses", "المصروفات", "تحليل المصروفات"], ["fx", "فروق العملة", "محققة وغير محققة"], ["exposure", "التعرض للعملات", "المراكز المفتوحة"]]]], allowed = /* @__PURE__ */ __name(([k]) => Commercial2.canViewCosts() || !["serviceProfit", "supplierCosts", "programProfitability"].includes(k), "allowed");
+      const groups = [["القوائم المالية", [["income", "قائمة الدخل", "الإيرادات والمصروفات وصافي النتيجة"], ["balance", "الميزانية", "الأصول والخصوم وحقوق الملكية"], ["cashflow", "التدفقات النقدية", "تشغيلي / استثماري / تمويلي"], ["gl", "الأستاذ العام", "حركة الحسابات"], ["journals", "القيود", "سجل القيود"]]], ["العملاء والموردون", [["partyTransactions", "تفاصيل التعاملات", "كشف الحساب مع تصفية تلقائية حسب تعاملات الطرف الفعلية"], ["arAging", "أعمار العملاء", "المستحقات حسب العمر"], ["apAging", "أعمار الموردين", "الالتزامات حسب العمر"], ["salesCustomer", "المبيعات حسب العميل", "تجميع المبيعات"], ["salesAgent", "المبيعات حسب المندوب", "مبيعات المندوبين"], ["supplierCosts", "تكاليف الموردين", "تكاليف حسب المورد"]]], ["الخزينة والضرائب", [["collections", "التحصيلات", "سندات القبض"], ["payments", "المدفوعات", "سندات الصرف"], ["treasuryDaily", "الحركة اليومية للخزن", "وارد وصادر"], ["tax", "ملخص الضرائب", "المخرجات والمدخلات"], ["taxDetail", "تفاصيل الضرائب", "تفاصيل الفواتير"]]], ["الحج والعمرة", [["travelers", "المسافرون", "الجوازات والتأشيرات"], ["bookings", "الحجوزات", "حالات الحجوزات"], ["programOccupancy", "إشغال البرامج", "السعة والمتاح"], ["programProfitability", "مقارنة مالية للبرامج", "التحصيل والمستحقات والربح المتوقع والمحقق"], ["passportExpiry", "انتهاء الجوازات", "متابعة الصلاحية"], ["visaStatus", "حالات التأشيرات", "حالة كل مسافر"]]], ["الإدارة والتحليل", [["serviceProfit", "ربحية الخدمات", "بيع وتكلفة وربح"], ["commissions", "العمولات", "عمولات المندوبين"], ["expenses", "المصروفات", "تحليل المصروفات"], ["fx", "فروق العملة", "محققة وغير محققة"], ["exposure", "التعرض للعملات", "المراكز المفتوحة"]]]], allowed = /* @__PURE__ */ __name(([k]) => Commercial2.canViewCosts() || !["serviceProfit", "supplierCosts", "programProfitability"].includes(k), "allowed");
       return Pages.head("التقارير", "التقارير مقسمة حسب الغرض بدل شبكة واحدة مزدحمة.") + `<div class="report-search-box"><input type="search" placeholder="ابحث عن تقرير..." data-filter-report-cards="1"></div><div id="reportGrid" class="clean-report-groups">${groups.map(([name, cards]) => `<section class="report-group"><h3>${name}</h3><div class="report-grid">${cards.filter(allowed).map(([k, n, d]) => `<div class="report-card" data-search="${esc((n + " " + d).toLowerCase())}" data-clean-action="reportRange" data-clean-kind="${k}"><div class="report-icon">${icon("reports")}</div><b>${n}</b><small>${d}</small></div>`).join("")}</div></section>`).join("")}</div>`;
     }
   };
@@ -24303,12 +24303,51 @@
       }
     },
     programProfitability() {
-      if (!Commercial2.canViewCosts()) throw new Error("لا تملك صلاحية مشاهدة تكاليف وربحية البرامج");
-      const branchId = BranchScope2.currentId(), rows = (CommercialPageQueries.collection(comPageDeps(), "umrahPrograms") || []).filter((p) => !branchId || !p.branchId || p.branchId === branchId).map((p) => {
-        const x = Commercial2.programProfit(p.id);
-        return `<tr><td>${esc(p.no || "")}</td><td>${esc(p.name)}</td><td>${x.bookings}</td><td>${money(x.sales, CommercialPageQueries.baseCurrency(comPageDeps()))}</td><td>${money(x.supplier + x.expenses + x.commissions, CommercialPageQueries.baseCurrency(comPageDeps()))}</td><td class="${x.profit >= 0 ? "money-in" : "money-out"}">${money(x.profit, CommercialPageQueries.baseCurrency(comPageDeps()))}</td><td>${fmt(x.margin, 1)}%</td></tr>`;
+      AccessControl.require("reports", "print");
+      AccessControl.requireCosts();
+      const deps = comPageDeps();
+      const base = CommercialPageQueries.baseCurrency(deps);
+      const branchId = BranchScope2.currentId();
+      const branchOk = /* @__PURE__ */ __name((row) => !branchId || !row.branchId || row.branchId === branchId, "branchOk");
+      const invoicesByProgram = /* @__PURE__ */ new Map();
+      const invoices = CommercialPageQueries.collection(deps, "invoices").filter((i) => branchOk(i) && i.programId && live(i) && i.status !== "draft");
+      const metrics = Invoices2.listMetrics(invoices);
+      for (const invoice of invoices) {
+        const key = invoice.programId;
+        if (!invoicesByProgram.has(key)) invoicesByProgram.set(key, { customer: {}, supplier: {} });
+        const party = invoicesByProgram.get(key)[invoice.kind === "supplier" ? "supplier" : "customer"];
+        const currency = invoice.currency || base;
+        const remaining = N(metrics.get(invoice.id)?.remaining);
+        if (remaining > 0) party[currency] = N(party[currency]) + remaining;
+      }
+      const balance = /* @__PURE__ */ __name((balances) => Object.entries(balances || {}).map(([currency, amount]) => money(amount, currency)).join("<br>") || "—", "balance");
+      const rows = CommercialPageQueries.collection(deps, "umrahPrograms").filter(branchOk).map((program) => {
+        const actual = program.costCenterId ? Commercial2.programProfit(program.id) : null;
+        const due = invoicesByProgram.get(program.id);
+        let expected = "—";
+        if (live(program)) {
+          try {
+            const budget = UmrahCore_Cost.budget(program.id);
+            if (budget.avgSell > 0 && budget.lines.length) {
+              expected = money(budget.avgSell * N(program.capacity) - budget.totalAtCapacity, base);
+            }
+          } catch (error) {
+            expected = "يتعذر تقييم الميزانية";
+          }
+        }
+        return `<tr><td><b>${esc(program.name)}</b><br>${esc(program.no || "")}</td>
+   <td>${actual ? money(actual.sales, base) : "—"}</td>
+   <td>${actual ? money(actual.collected, base) : "—"}</td><td>${balance(due?.customer)}</td>
+   <td>${actual ? money(actual.expenses, base) : "—"}</td><td>${balance(due?.supplier)}</td>
+   <td>${actual ? money(actual.committed, base) : "—"}</td><td>${expected}</td>
+   <td>${actual ? money(actual.profit, base) : "—"}</td></tr>`;
       });
-      return Print2.wrap("ربحية برامج العمرة", `<div class="print-meta"><span>حتى ${formatDate(today())}</span></div>`, `<table class="print-table"><thead><tr><th>الكود</th><th>البرنامج</th><th>حجوزات</th><th>الإيراد</th><th>التكلفة</th><th>النتيجة</th><th>الهامش</th></tr></thead><tbody>${rows.join("") || '<tr><td colspan="7">لا توجد برامج</td></tr>'}</tbody></table>`);
+      const headers = ["البرنامج", "إيراد مرحّل", "تحصيل مخصص", "متبقي العملاء", "تكلفة مرحّلة", "مستحق الموردين", "أوامر شراء غير مفوترة", "ربح متوقع", "ربح محقق"];
+      return Print2.wrap(
+        "مقارنة برامج الحج والعمرة",
+        '<div class="print-meta">الأرصدة بعملة الفاتورة. الربح المتوقع عند اكتمال السعة بسعر الفئة المرجعية. الربح المحقق من القيود المرحلة على مركز تكلفة البرنامج.</div>',
+        `<table class="print-table"><thead><tr>${headers.map((label) => `<th>${label}</th>`).join("")}</tr></thead><tbody>${rows.join("") || '<tr><td colspan="9">لا توجد برامج</td></tr>'}</tbody></table>`
+      );
     }
   };
   Object.assign(Pages2, { owner: CommercialPages.owner, branches: CommercialPages.branches, sessions: CommercialPages.sessions, dataexchange: CommercialPages.dataexchange, support: CommercialPages.support });
