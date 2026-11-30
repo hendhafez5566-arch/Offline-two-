@@ -15,11 +15,14 @@ const TourismWorkflows = {
     confirmService(d: TourismWorkflowDeps, id: string) {
         return d.transactions.atomic('confirmService', () => {
             const s = BusinessValues.find(d.repository.services, id);
+            if (!s) throw new Error('الخدمة غير موجودة');
             TourismRules.confirmable(s);
-            const c = BusinessValues.find(d.repository.customers, s.customerId), agent = s.agentId && BusinessValues.find(d.repository.agents, s.agentId);
+            const c = BusinessValues.find(d.repository.customers, s.customerId);
+            if (!c) throw new Error('العميل غير موجود');
+            const agent = s.agentId ? BusinessValues.find(d.repository.agents, s.agentId) : undefined;
             if (s.billTo === 'agent' && !agent)
                 throw new Error('المندوب مطلوب');
-            const debtorType = s.billTo === 'agent' ? 'agent' : 'customer', debtorId = s.billTo === 'agent' ? agent.id : c.id;
+            const debtorType = s.billTo === 'agent' ? 'agent' : 'customer', debtorId = s.billTo === 'agent' && agent ? agent.id : c.id;
             const intermediary = s.accountingRole === 'intermediary';
             const remittance = BusinessValues.number(s.externalCost);
             const clearingAccount = '2760';
@@ -64,7 +67,7 @@ const TourismWorkflows = {
                 s.billingStatus = inv.status;
             }
             if (BusinessValues.number(s.externalCost) > 0) {
-                const sp = BusinessValues.find(d.repository.suppliers, s.supplierId);
+                const sp = BusinessValues.find(d.repository.suppliers, s.supplierId || '');
                 if (!sp)
                     throw new Error('المورد الخارجي غير موجود');
                 const inv: BusinessInvoice = d.invoices.create({

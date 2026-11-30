@@ -142,6 +142,19 @@ async def main():
                     treasuryId:dollarTreasury.id,invoiceId:fxPayable.id,currency:'USD',amount:180});
                 check(Invoices.remaining(fxPayable)===180,'partial supplier settlement preserves foreign balance');
                 Transactions.voidPayment(fxPayment.id,'عكس سداد الوساطة بالعملة الأجنبية');
+                const abortRevaluation = new Error('fixture rollback');
+                let revaluation;
+                try {
+                    DB.atomic('brokerageRevaluationTest',()=>{
+                        Currency.setRate('USD',51,date);
+                        revaluation=Accounting.fxRevalue(date);
+                        throw abortRevaluation;
+                    });
+                } catch (error) {
+                    if (error!==abortRevaluation) throw error;
+                }
+                check(revaluation.some(row=>row.accountId==='2100'&&row.partyId===fxSupplier.id)&&
+                    !revaluation.some(row=>row.accountId==='2760'),'FX rate movement affects supplier liability and skips brokerage clearing');
                 Transactions.cancelService(fxBrokerage.id,'إلغاء اختبار الوساطة والضريبة');
                 check(Accounting.accountBalance('4200').net===netBefore&&Accounting.accountBalance('2760').net===0,'taxed FX brokerage reversed');
                 UI.openPage('umrah-bookings');
