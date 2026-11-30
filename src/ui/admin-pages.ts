@@ -25,7 +25,7 @@ const Pages_Admin = {
             </div><div class="mt-16" data-activity-log>${APP.offlineEdition?this.activityLocal():''}</div>
             <div class="mt-16" data-activity-settings hidden></div></div>`;
     },
-    activityLocal(){const range=S(Store.get('settings').activityRange||'30d'),days={day:1,'7d':7,'30d':30,'365d':365,all:99999}[range]||30,cut=Date.now()-days*86400000,items=(Store.get('auditLog')||[]).filter(x=>range==='all'||Date.parse(x.date)>=cut).slice(0,1000),rows=items.map(x=>this.row(x.id,`<td>${formatDateTime(x.date)}</td><td>${esc(byId(Store.get('users'),x.userId)?.name||'نظام')}</td><td><b>${esc(activityActionLabel(x.action))}</b></td><td>${esc(entityLabel(x.entity))}</td><td>${esc(x.entityId||'-')}</td><td>${esc(x.summary||x.details||'-')}</td><td>${x.changes?.length?`<div class="audit-change-list">${x.changes.slice(0,5).map(c=>`<div><b>${esc(c.label||c.field)}</b><span>${esc(c.before===''?'—':sl(c.before))} → ${esc(c.after===''?'—':sl(c.after))}</span></div>`).join('')}</div>`:'-'}</td>`)),opt=(v,l)=>`<option value="${v}" ${range===v?'selected':''}>${l}</option>`;return `<div class="card activity-history-toolbar"><div class="field"><label>عرض النشاط</label><select data-activity-range="1">${opt('day','آخر 24 ساعة')}${opt('7d','آخر 7 أيام')}${opt('30d','آخر 30 يومًا')}${opt('365d','آخر سنة')}${opt('all','كل السجل')}</select></div><small class="muted">${items.length} ظاهر من ${(Store.get('auditLog')||[]).length}.</small></div>`+UI.table(['التاريخ والوقت','المستخدم','الإجراء','النوع','المرجع الداخلي','الملخص','ما الذي تغير؟'],rows,'لا يوجد نشاط')}
+    activityLocal(){const range=S(Store.get('settings').activityRange||'30d'),days={day:1,'7d':7,'30d':30,'365d':365,all:99999}[range]||30,cut=Date.now()-days*86400000,items=(Store.get('auditLog')||[]).filter(x=>range==='all'||Date.parse(x.date)>=cut).slice(0,1000),rows=items.map(x=>this.row(x.id,`<td>${formatDateTime(x.date)}</td><td>${esc(byId(Store.get('users'),x.userId)?.name||'نظام')}</td><td><b>${esc(activityActionLabel(x.action))}</b></td><td>${esc(entityLabel(x.entity))}</td><td>${esc(x.entityId||'-')}</td><td>${esc(x.summary||x.details||'-')}</td><td>${x.changes?.length?`<div class="audit-change-list">${x.changes.slice(0,5).map(c=>`<div><b>${esc(c.label||c.field)}</b><span>${esc(c.before===''?'—':sl(c.before))} → ${esc(c.after===''?'—':sl(c.after))}</span></div>`).join('')}</div>`:'-'}</td>`)),opt=(v,l)=>`<option value="${v}" ${range===v?'selected':''}>${l}</option>`;return `<div class="card activity-history-toolbar"><div class="field"><label>عرض النشاط</label><select data-activity-range="1">${opt('day','آخر 24 ساعة')}${opt('7d','آخر 7 أيام')}${opt('30d','آخر 30 يومًا')}${opt('365d','آخر سنة')}${opt('all','كل السجل')}</select></div>${AccessControl.currentUser()?.role==='admin'?'<details class="danger-actions-menu"><summary class="btn small ghost">إدارة السجل المحلي</summary><button class="btn small danger" data-pages-action="clearActivity" data-pages-kind="all">تنظيف السجل يدويًا</button></details>':''}<small class="muted">${items.length} ظاهر من ${(Store.get('auditLog')||[]).length}.</small></div>`+UI.table(['التاريخ والوقت','المستخدم','الإجراء','النوع','المرجع الداخلي','الملخص','ما الذي تغير؟'],rows,'لا يوجد نشاط')}
 };
 export { Pages_Admin };
 
@@ -45,9 +45,9 @@ async function bindManagerActivity(root:HTMLElement){
     const say=(element:HTMLElement,message:string)=>{element.textContent=message};
     const bind=(element:HTMLElement,selector:string,work:(button:HTMLButtonElement)=>Promise<void>)=>{
         element.querySelectorAll<HTMLButtonElement>(selector).forEach(button=>{
-            button.onclick=async()=>{button.disabled=true;try{await work(button)}catch(error){
+            button.addEventListener('click',async()=>{button.disabled=true;try{await work(button)}catch(error){
                 say(element.querySelector<HTMLElement>('[role="status"]')!,error instanceof Error?error.message:'تعذر تنفيذ الطلب');
-            }finally{button.disabled=false}};
+            }finally{button.disabled=false}});
         });
     };
     async function showLog(){
@@ -131,7 +131,7 @@ async function bindManagerActivity(root:HTMLElement){
             });
         }catch(error){say(settings,error instanceof Error?error.message:'تعذر تحميل الإعدادات')}
     }
-    root.querySelectorAll<HTMLButtonElement>('[data-activity-tab]').forEach(button=>{button.onclick=()=>{
+    root.querySelectorAll<HTMLButtonElement>('[data-activity-tab]').forEach(button=>{button.addEventListener('click',()=>{
         const active=button.dataset.activityTab==='settings';
         for(const tab of root.querySelectorAll<HTMLButtonElement>('[data-activity-tab]')){
             tab.classList.toggle('primary',tab===button);tab.classList.toggle('soft',tab!==button);
@@ -139,7 +139,7 @@ async function bindManagerActivity(root:HTMLElement){
         }
         log.hidden=active;settings.hidden=!active;
         if(active)void showSettings();else if(!APP.offlineEdition)void showLog();
-    }});
+    })});
     if(!APP.offlineEdition)await showLog();
 }
 

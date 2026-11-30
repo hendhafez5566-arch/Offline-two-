@@ -24288,7 +24288,7 @@
     },
     activityLocal() {
       const range = S(Store.get("settings").activityRange || "30d"), days = { day: 1, "7d": 7, "30d": 30, "365d": 365, all: 99999 }[range] || 30, cut = Date.now() - days * 864e5, items = (Store.get("auditLog") || []).filter((x) => range === "all" || Date.parse(x.date) >= cut).slice(0, 1e3), rows = items.map((x) => this.row(x.id, `<td>${formatDateTime(x.date)}</td><td>${esc(byId(Store.get("users"), x.userId)?.name || "نظام")}</td><td><b>${esc(activityActionLabel(x.action))}</b></td><td>${esc(entityLabel(x.entity))}</td><td>${esc(x.entityId || "-")}</td><td>${esc(x.summary || x.details || "-")}</td><td>${x.changes?.length ? `<div class="audit-change-list">${x.changes.slice(0, 5).map((c) => `<div><b>${esc(c.label || c.field)}</b><span>${esc(c.before === "" ? "—" : sl(c.before))} → ${esc(c.after === "" ? "—" : sl(c.after))}</span></div>`).join("")}</div>` : "-"}</td>`)), opt = /* @__PURE__ */ __name((v, l) => `<option value="${v}" ${range === v ? "selected" : ""}>${l}</option>`, "opt");
-      return `<div class="card activity-history-toolbar"><div class="field"><label>عرض النشاط</label><select data-activity-range="1">${opt("day", "آخر 24 ساعة")}${opt("7d", "آخر 7 أيام")}${opt("30d", "آخر 30 يومًا")}${opt("365d", "آخر سنة")}${opt("all", "كل السجل")}</select></div><small class="muted">${items.length} ظاهر من ${(Store.get("auditLog") || []).length}.</small></div>` + UI5.table(["التاريخ والوقت", "المستخدم", "الإجراء", "النوع", "المرجع الداخلي", "الملخص", "ما الذي تغير؟"], rows, "لا يوجد نشاط");
+      return `<div class="card activity-history-toolbar"><div class="field"><label>عرض النشاط</label><select data-activity-range="1">${opt("day", "آخر 24 ساعة")}${opt("7d", "آخر 7 أيام")}${opt("30d", "آخر 30 يومًا")}${opt("365d", "آخر سنة")}${opt("all", "كل السجل")}</select></div>${AccessControl.currentUser()?.role === "admin" ? '<details class="danger-actions-menu"><summary class="btn small ghost">إدارة السجل المحلي</summary><button class="btn small danger" data-pages-action="clearActivity" data-pages-kind="all">تنظيف السجل يدويًا</button></details>' : ""}<small class="muted">${items.length} ظاهر من ${(Store.get("auditLog") || []).length}.</small></div>` + UI5.table(["التاريخ والوقت", "المستخدم", "الإجراء", "النوع", "المرجع الداخلي", "الملخص", "ما الذي تغير؟"], rows, "لا يوجد نشاط");
     }
   };
   var activityOperations = { create: "إضافة", update: "تعديل", cancel: "إلغاء", remove: "حذف", post: "ترحيل", reverse: "عكس", void: "إلغاء", confirm: "تأكيد", approve: "اعتماد" };
@@ -24313,7 +24313,7 @@
     }, "say");
     const bind = /* @__PURE__ */ __name((element, selector, work) => {
       element.querySelectorAll(selector).forEach((button) => {
-        button.onclick = async () => {
+        button.addEventListener("click", async () => {
           button.disabled = true;
           try {
             await work(button);
@@ -24322,7 +24322,7 @@
           } finally {
             button.disabled = false;
           }
-        };
+        });
       });
     }, "bind");
     async function showLog() {
@@ -24419,7 +24419,7 @@
     }
     __name(showSettings, "showSettings");
     root.querySelectorAll("[data-activity-tab]").forEach((button) => {
-      button.onclick = () => {
+      button.addEventListener("click", () => {
         const active2 = button.dataset.activityTab === "settings";
         for (const tab of root.querySelectorAll("[data-activity-tab]")) {
           tab.classList.toggle("primary", tab === button);
@@ -24430,7 +24430,7 @@
         settings.hidden = !active2;
         if (active2) void showSettings();
         else if (!APP.offlineEdition) void showLog();
-      };
+      });
     });
     if (!APP.offlineEdition) await showLog();
   }
