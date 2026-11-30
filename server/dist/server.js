@@ -1,3 +1,4 @@
+import { mayViewCosts } from './authz.js';
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
@@ -280,6 +281,8 @@ const server = http.createServer(async (req, res) => {
         }
         const fileMatch = url.match(/^\/api\/files\/([^/]+)$/);
         if (fileMatch && req.method === 'GET') {
+            if (!mayViewCosts(a.user))
+                return json(res, 403, { error: 'forbidden' });
             if (!hasPermission(a.user, 'documents', 'view'))
                 return json(res, 403, { error: 'forbidden' });
             const id = decodeURIComponent(fileMatch[1]), f = await readLiveFile(t, id);
@@ -301,6 +304,8 @@ const server = http.createServer(async (req, res) => {
             return json(res, 200, { ok: true, size: data.length, sha256: out.sha256 });
         }
         if (fileMatch && req.method === 'DELETE') {
+            if (!mayViewCosts(a.user))
+                return json(res, 403, { error: 'forbidden' });
             if (!writeAllowed(license))
                 return json(res, 402, { error: 'الترخيص منتهي — الوضع قراءة فقط' });
             if (!hasPermission(a.user, 'documents', 'delete'))

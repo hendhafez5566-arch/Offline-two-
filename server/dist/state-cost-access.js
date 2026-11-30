@@ -1,0 +1,117 @@
+import { allowedBranches, hasPermission, mayViewCosts } from './authz.js';
+import { isDeepStrictEqual } from 'node:util';
+const records = (value) => Array.isArray(value) ? value : [];
+const fields = (row, names) => Object.fromEntries(names.split(' ').filter(key => Object.hasOwn(row || {}, key)).map(key => [key, row?.[key]]));
+const contact = 'id no name type phone mobile whatsapp email address city country taxNo taxId active branchId agentId partyGroupId creditLimit note notes createdAt updatedAt';
+const booking = 'id no date customerId programId status adults persons counts primaryRoomType total discount currency active branchId hostInvoiceId hostInvoiceNo createdAt';
+const rules = {
+    customers: ['customers', contact],
+    agents: ['agents', 'id no name phone email active branchId'],
+    programs: ['programs', 'id no name type status departureDate returnDate capacity currency active branchId'],
+    umrahPrograms: ['programs', 'id no name programType status departureDate returnDate capacity currency pricing salesCloseDate seasonId active branchId requirements'],
+    bookings: ['bookings', booking],
+    umrahBookings: ['bookings', booking],
+    umrahTravelers: ['bookings', 'id no nameAr nameEn bookingId programId branchId active seq'],
+    services: ['services', 'id no date type customerId agentId billTo sale saleCurrency status customerInvoiceId billingStatus description branchId active'],
+    invoices: ['invoices', 'id no date kind partyType partyId currency dueDate baseRate status branchId sourceType sourceId programId bookingId description'],
+    receipts: ['receipts', 'id no date partyType partyId amount currency status branchId paymentMethod'],
+};
+function visibleRows(payload, user, key) {
+    const [page, names] = rules[key];
+    if (!hasPermission(user, page))
+        return [];
+    const rows = records(payload[key]);
+    return rows.filter((row) => key !== 'invoices' || row.kind === 'customer')
+        .filter((row) => key !== 'receipts' || ['customer', 'agent'].includes(String(row.partyType)))
+        .map((row) => {
+        const visible = fields(row, names);
+        if (key === 'invoices') {
+            visible.lines = (Array.isArray(row.lines) ? row.lines : []).map((line) => fields(line, 'id description qty price discount taxId'));
+        }
+        return visible;
+    });
+}
+export function projectCostRestrictedState(payload, user) {
+    if (mayViewCosts(user))
+        return payload;
+    const projected = {
+        company: fields(payload.company, 'companyId name phone email address logo taxNo taxNumber'),
+        meta: fields(payload.meta, 'schema version setupComplete updatedAt createdAt'),
+        settings: fields(payload.settings, 'baseCurrency productName productEdition loginTagline loginHeadline loginDescription loginButton sidebarSubtitle sidebarEdition'),
+        license: fields(payload.license, 'companyId status expiresAt modules edition maxUsers maxBranches'),
+        branches: (payload.branches || []).map((row) => fields(row, 'id code name active')),
+        users: (payload.users || []).filter((row) => row.id === user.id).map((row) => fields(row, 'id no name username role permissions customPermissions viewCosts active branchId allowedBranchIds mustChangePassword onboardingSeen')),
+        sequences: fields(payload.sequences, 'customer'),
+    };
+    for (const key of Object.keys(rules))
+        projected[key] = visibleRows(payload, user, key);
+    const invoiceIds = new Set((projected.invoices || []).map((row) => row.id));
+    const sourceReceipts = new Map((payload.receipts || []).map((row) => [row.id, row]));
+    for (const receipt of projected.receipts || []) {
+        const allocations = records(sourceReceipts.get(receipt.id)?.allocations);
+        receipt.allocations = allocations.filter((row) => invoiceIds.has(row.invoiceId)).map((row) => fields(row, 'invoiceId amount invoiceAmount invoiceCurrency invoiceBase paymentBase amountBase currency'));
+    }
+    projected.invoiceAdjustments = (payload.invoiceAdjustments || []).filter((row) => invoiceIds.has(row.invoiceId))
+        .map((row) => fields(row, 'id no date invoiceId type amount status effect advanceEffect currency branchId'));
+    return projected;
+}
+export function mergeCostRestrictedState(server, visible, submitted, user) {
+    if (mayViewCosts(user))
+        return submitted;
+    const financialCollections = [
+        'services', 'invoices', 'invoiceAdjustments', 'journals', 'receipts', 'payments', 'expenses', 'transfers',
+        'purchaseOrders', 'umrahProgramCosts', 'umrahSupplierCommitments', 'commissionRules', 'commissions',
+        'deferredRevenueSchedules', 'deferredCostSchedules', 'approvals', 'partyNettings', 'cashCounts', 'fxRevaluations',
+        'leads', 'followups', 'quotations', 'documents', 'attachments',
+    ];
+    for (const key of financialCollections) {
+        if (!Array.isArray(submitted[key]))
+            continue;
+        if (!isDeepStrictEqual(submitted[key], visible[key] || [])) {
+            throw Object.assign(new Error('الحساب الحالي لا يستطيع حفظ حالة مالية جزئية'), { statusCode: 403 });
+        }
+    }
+    const result = structuredClone(server);
+    if (Array.isArray(submitted.customers) && hasPermission(user, 'customers')) {
+        const old = new Map((server.customers || []).map((row) => [String(row.id), row]));
+        const visibleIds = new Set((visible.customers || []).map((row) => String(row.id)));
+        const retained = (server.customers || []).filter((row) => !visibleIds.has(String(row.id)));
+        const seen = new Set();
+        const allowed = allowedBranches(user, server);
+        for (const row of records(submitted.customers)) {
+            const id = String(row?.id || '');
+            if (!id || seen.has(id) || (old.has(id) && !visibleIds.has(id))) {
+                throw Object.assign(new Error('معرّف العميل غير متاح'), { statusCode: 403 });
+            }
+            seen.add(id);
+            const before = old.get(id);
+            const changes = fields(row, contact);
+            if (allowed && changes.branchId && !allowed.has(String(changes.branchId))) {
+                throw Object.assign(new Error('لا توجد صلاحية لهذا الفرع'), { statusCode: 403 });
+            }
+            if (before && !hasPermission(user, 'customers', 'edit')) {
+                if (!isDeepStrictEqual(fields(before, contact), changes)) {
+                    throw Object.assign(new Error('لا توجد صلاحية تعديل العملاء'), { statusCode: 403 });
+                }
+                retained.push(before);
+            }
+            else {
+                retained.push({ ...before, ...changes });
+            }
+        }
+        result.customers = retained;
+        if (retained.some((row) => !old.has(String(row.id)))) {
+            const sequence = Number(submitted.sequences?.customer);
+            if (Number.isSafeInteger(sequence) && sequence > Number(result.sequences?.customer || 0)) {
+                result.sequences = { ...result.sequences, customer: sequence };
+            }
+        }
+    }
+    for (const key of Object.keys(rules)) {
+        if (key !== 'customers' && Array.isArray(submitted[key]) &&
+            !financialCollections.includes(key) && !isDeepStrictEqual(submitted[key], visible[key] || [])) {
+            throw Object.assign(new Error('لا يمكن حفظ تعديلات على السجلات المعروضة للقراءة فقط'), { statusCode: 403 });
+        }
+    }
+    return result;
+}
