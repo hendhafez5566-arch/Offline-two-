@@ -1,5 +1,6 @@
 import { pool, withTx } from '../context.js';
-import { allowedBranches, BRANCH_COLLECTIONS } from '../authz.js';
+import { projectCostRestrictedState, mergeCostRestrictedState } from '../state-cost-access.js';
+import { allowedBranches, BRANCH_COLLECTIONS, mayViewCosts } from '../authz.js';
 import { MIRRORED_COLLECTION_KEYS, hydrateMirroredPayload } from '../entity-mirror-core.js';
 import { readEntityMirror, entityBackedWritePlan, markEntityMirrorRevision, rebuildEntityMirror } from '../entity-mirror.js';
 export { mergeConcurrentPayload } from '../state-merge.js';
@@ -42,11 +43,12 @@ export function clientPayload(payload, user, license) { const p = structuredClon
     delete u.passwordSalt;
     delete u.password;
 } const allowed = allowedBranches(user, payload); if (allowed) {
-    for (const name of BRANCH_COLLECTIONS)
+    for (const name of (mayViewCosts(user) ? BRANCH_COLLECTIONS : [...BRANCH_COLLECTIONS, 'customers', 'agents', 'leads', 'followups']))
         p[name] = (p[name] || []).filter((x) => !x.branchId || allowed.has(String(x.branchId)));
     p.branches = (p.branches || []).filter((b) => allowed.has(String(b.id)));
-} return p; }
-export function mergeScopedPayload(server, submitted, user) { const allowed = allowedBranches(user, server); if (!allowed)
+} return projectCostRestrictedState(p, user); }
+export function mergeScopedPayload(server, submitted, user) { if (!mayViewCosts(user))
+    return mergeCostRestrictedState(server, clientPayload(server, user, server.license), submitted, user); const allowed = allowedBranches(user, server); if (!allowed)
     return submitted; const out = structuredClone(server); for (const k of Object.keys(submitted))
     if (!BRANCH_COLLECTIONS.has(k) && k !== 'branches')
         out[k] = submitted[k]; for (const name of BRANCH_COLLECTIONS) {

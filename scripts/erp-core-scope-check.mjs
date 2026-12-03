@@ -15,12 +15,12 @@ assert.match(seed, /id:'sales',name:'العملاء والمندوبون'/);
 assert.match(seed, /pages:\['customers','agents','quotations'\]/);
 assert.match(seed, /id:'finance'.*'reports','approvals','audit'/);
 assert.match(nav, /const HiddenCorePages = new Set/);
-for (const retired of ['crm','budgets','loans','assets','cheques','branches','market-readiness','quick-guide','owner','workcenter','umrah-hajj-services']) {
+for (const retired of ['crm','branches','market-readiness','quick-guide','owner','workcenter','umrah-hajj-services','umrah-booking-new']) {
   assert.ok(nav.includes(`'${retired}'`), `Retired page must remain named for safe navigation filtering: ${retired}`);
 }
-assert.match(workspace, /\.filter\(p=>!HiddenCorePages\.has\(p\)\)/);
-assert.match(workspace, /w\.id!=='control'/);
-assert.match(workspace, /ws\.pages\.includes\(m\[0\]\)/);
+assert.match(workspace, /\.filter\(p\s*=>\s*!HiddenCorePages\.has\(p\)\)/);
+assert.match(nav, /sources:\['finance','procurement'\]/);
+assert.match(nav, /sources:\['umrah','tourism'\]/);
 assert.match(workspace, /shortcutAllowed\(p\).*HiddenCorePages\.has\(p\)/);
 assert.ok(nav.includes('x.fromTreasuryId||x.from')&&nav.includes('x.toTreasuryId||x.to'),'Recent treasuries must include transfer from/to keys');
 // Historical workcenter, branches and commercial setup stay present for old data and direct review.

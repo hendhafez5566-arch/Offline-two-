@@ -1,3 +1,5 @@
+import { acceptTelegramWebhook, drainManagerAlerts, managerAlerts, recordManagerEvents, enrollActivityDevice, importDeviceEvents } from './activity-notifications.js';
+import { mayViewCosts } from './authz.js';
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
@@ -69,22 +71,23 @@ async function loginFailed(key, req, t, username) { const ip = clientIp(req), na
 async function loginSucceeded(key) { await pool.query('delete from erp_login_attempts where attempt_key=$1', [key]); }
 function admin(user) { return user?.role === 'admin' || user?.permissions?.all; }
 async function auditEvent(c, t, a, action, changes, revision) { await c.query(`insert into erp_audit_events(tenant_key,revision,user_id,action,changes,ip_address,user_agent) values($1,$2,$3,$4,$5::jsonb,$6,$7)`, [t, revision || null, a?.user?.id || '', action, JSON.stringify(changes || []), a?.req ? clientIp(a.req) : '', a?.req ? userAgent(a.req) : '']); }
-async function serveStatic(req, res) { let pathname; try {
+async function serveStatic(req, res, connected = false) { let pathname; try {
     pathname = decodeURIComponent((req.url || '/').split('?')[0]);
 }
 catch {
     return json(res, 400, { error: 'Bad URL' });
-} if (pathname === '/')
+} if (pathname === '/' || connected)
     pathname = '/index.html'; const relative = pathname.replace(/^\/+/, ''), file = normalize(join(staticRoot, relative)), inside = file === staticRoot || file.startsWith(staticRoot + sep); if (!inside)
     return json(res, 403, { error: 'Forbidden' }); try {
-    let entry = staticCache.get(file);
+    const cacheKey = connected ? file + ':connected' : file;
+    let entry = staticCache.get(cacheKey);
     if (!entry) {
         const s = await stat(file);
         if (!s.isFile())
             throw new Error();
-        const data = await readFile(file), type = contentTypes[extname(file)] || 'application/octet-stream', compressible = /^(text\/|application\/(javascript|json))/.test(type), gzip = compressible && data.length >= 1024 ? gzipSync(data, { level: 5 }) : null, etag = `\"${sha(data).slice(0, 24)}\"`;
+        const original = await readFile(file), data = connected ? Buffer.from(original.toString('utf8').replace('<head>', '<head><base href="/"><meta name="erp-accounting-mode" content="connected">').replace(/(app\.js\?v=[^"]+)/g, '$1&amp;connected=1')) : original, type = contentTypes[extname(file)] || 'application/octet-stream', compressible = /^(text\/|application\/(javascript|json))/.test(type), gzip = compressible && data.length >= 1024 ? gzipSync(data, { level: 5 }) : null, etag = `\"${sha(data).slice(0, 24)}\"`;
         entry = { data, gzip: gzip && gzip.length < data.length ? gzip : null, etag, type };
-        staticCache.set(file, entry);
+        staticCache.set(cacheKey, entry);
     }
     const versioned = /[?&]v=[^&]+/.test(req.url || ''), isIndex = pathname === '/index.html', isServiceWorker = pathname === '/sw.js', cacheControl = isIndex || isServiceWorker ? 'no-store' : versioned ? 'public, max-age=31536000, immutable' : 'public, max-age=300', accepts = String(req.headers['accept-encoding'] || ''), useGzip = !!entry.gzip && /\bgzip\b/i.test(accepts), data = useGzip && entry.gzip ? entry.gzip : entry.data;
     if (req.headers['if-none-match'] === entry.etag) {
@@ -112,6 +115,8 @@ const server = http.createServer(async (req, res) => {
             res.writeHead(204, { ...securityHeaders(), ...cors, 'Content-Length': '0', 'Vary': 'Origin' });
             return res.end();
         }
+        if (url === '/api/connected' && req.method === 'GET')
+            return serveStatic(req, res, true);
         if (url === '/api/health' && req.method === 'GET') {
             const healthQuery = { text: 'select 1', query_timeout: 3000 };
             await pool.query(healthQuery);
@@ -168,6 +173,16 @@ const server = http.createServer(async (req, res) => {
             if (!vendorAgentKey || !safeEq(provided, vendorAgentKey))
                 return json(res, 403, { error: 'forbidden' });
             return json(res, 200, { ok: true, externalOnly: true, serverBackup: false });
+        }
+        if (url === '/api/activity/device-events' && req.method === 'POST') {
+            const token = String(req.headers.authorization || '').replace(/^Bearer /, '');
+            const input = await bodyJson(req, 48 * 1024);
+            const received = await withTx((c) => importDeviceEvents(c, token, input?.events));
+            return received ? json(res, 200, { received }) : json(res, 403, { error: 'device_not_authorized' });
+        }
+        if (url === '/api/activity/telegram-webhook' && req.method === 'POST') {
+            const b = await bodyJson(req, 32 * 1024);
+            return json(res, await acceptTelegramWebhook(String(req.headers['x-telegram-bot-api-secret-token'] || ''), b || {}) ? 200 : 403, { ok: true });
         }
         if (url === '/api/auth/setup' && req.method === 'POST') {
             const existing = await currentState(t);
@@ -280,6 +295,8 @@ const server = http.createServer(async (req, res) => {
         }
         const fileMatch = url.match(/^\/api\/files\/([^/]+)$/);
         if (fileMatch && req.method === 'GET') {
+            if (!mayViewCosts(a.user))
+                return json(res, 403, { error: 'forbidden' });
             if (!hasPermission(a.user, 'documents', 'view'))
                 return json(res, 403, { error: 'forbidden' });
             const id = decodeURIComponent(fileMatch[1]), f = await readLiveFile(t, id);
@@ -301,6 +318,8 @@ const server = http.createServer(async (req, res) => {
             return json(res, 200, { ok: true, size: data.length, sha256: out.sha256 });
         }
         if (fileMatch && req.method === 'DELETE') {
+            if (!mayViewCosts(a.user))
+                return json(res, 403, { error: 'forbidden' });
             if (!writeAllowed(license))
                 return json(res, 402, { error: 'الترخيص منتهي — الوضع قراءة فقط' });
             if (!hasPermission(a.user, 'documents', 'delete'))
@@ -455,7 +474,7 @@ const server = http.createServer(async (req, res) => {
                 throw Object.assign(new Error(`الترخيص يسمح بحد أقصى ${license.maxUsers} مستخدمًا`), { statusCode: 403 }); if ((merged.branches || []).filter((x) => x.active !== false).length > license.maxBranches)
                 throw Object.assign(new Error(`الترخيص يسمح بحد أقصى ${license.maxBranches} فرعًا`), { statusCode: 403 }); merged.license = { ...merged.license, ...license, activationKey: '' }; const payload = mergeUserSecrets(row.payload, merged), historyCritical = new Set(['users', 'branches', 'accounts', 'journals', 'invoices', 'invoiceAdjustments', 'receipts', 'payments', 'expenses', 'transfers', 'treasuries', 'periods', 'fiscalYears', 'partyNettings']), keepHistory = changes.some((x) => historyCritical.has(String(x.collection || ''))) || rev % 25 === 0; await syncEntityMirror(c, t, row.payload, payload, changes.map((x) => String(x.collection || ''))); if (keepHistory)
                 await c.query("insert into erp_state_history(tenant_key,revision,schema_version,payload,reason,pinned) values($1,$2,$3,$4::jsonb,'state-write',false)", [t, rev, row.schema_version, JSON.stringify(row.payload)]); const up = await persistStateRecord(c, t, payload, schemaVersion); if (changes.some((x) => x.collection === 'users'))
-                await syncUserDirectory(c, t, payload.users || []); const newRev = up.revision; await auditEvent(c, t, a, 'state-write', changes, newRev); if (keepHistory)
+                await syncUserDirectory(c, t, payload.users || []); const newRev = up.revision; await auditEvent(c, t, a, 'state-write', changes, newRev); await recordManagerEvents(c, t, newRev, row.payload, payload, a.user); if (keepHistory)
                 await c.query(`delete from erp_state_history where tenant_key=$1 and pinned=false and id not in(select id from erp_state_history where tenant_key=$1 and pinned=false order by revision desc,id desc limit 3)`, [t]); return { conflict: false, revision: newRev, updatedAt: up.updated_at, changes, merged: revisionMismatch || !!baseData }; });
             if (out.conflict)
                 return json(res, 409, { error: 'state_conflict', revision: out.revision });
@@ -480,17 +499,45 @@ const server = http.createServer(async (req, res) => {
             await pool.query('delete from erp_sessions where tenant_key=$1 and token_hash like $2', [t, prefix + '%']);
             return json(res, 200, { ok: true });
         }
+        if (url === '/api/activity/devices' && ['GET', 'POST', 'DELETE'].includes(req.method || '')) {
+            if (!admin(a.user))
+                return json(res, 403, { error: 'admin_required' });
+            if (req.method === 'POST') {
+                const input = await bodyJson(req, 16 * 1024), created = await enrollActivityDevice(t, a.user, input?.name);
+                return created ? json(res, 201, created) : json(res, 400, { error: 'اسم الجهاز مطلوب' });
+            }
+            if (req.method === 'DELETE') {
+                const id = String(requestUrl.searchParams.get('id') || '');
+                await pool.query('update erp_activity_devices set active=false where tenant_key=$1 and id=$2', [t, id]);
+                return json(res, 200, { ok: true });
+            }
+            const list = await pool.query('select id,name,last_seen_at,active from erp_activity_devices where tenant_key=$1 order by name', [t]);
+            return json(res, 200, { items: list.rows });
+        }
+        if (url === '/api/activity/alerts' && ['GET', 'POST'].includes(req.method || '')) {
+            const out = await managerAlerts(t, a.user, req.method || '', req.method === 'POST' ? await bodyJson(req, 16 * 1024) : {});
+            return json(res, out.status, out.body, { 'Cache-Control': 'no-store' });
+        }
+        if (url === '/api/activity/events' && req.method === 'GET') {
+            if (!admin(a.user))
+                return json(res, 403, { error: 'admin_required' });
+            const result = await pool.query(`select e.event_key,e.created_at,e.changes,coalesce(
+   (select json_agg(json_build_object('channel',o.channel,'status',o.status)) from erp_activity_outbox o
+    where o.tenant_key=e.tenant_key and o.event_id=e.id and o.user_id=$2),'[]') as delivery
+    from erp_audit_events e where e.tenant_key=$1 and e.action='manager-activity' order by e.id desc limit 200`, [t, a.user.id]);
+            return json(res, 200, { items: result.rows }, { 'Cache-Control': 'no-store' });
+        }
         if (url === '/api/audit' && req.method === 'GET') {
             if (!hasPermission(a.user, 'activity', 'view') && !admin(a.user))
                 return json(res, 403, { error: 'forbidden' });
-            const r = await pool.query('select id,revision,user_id,action,changes,ip_address,user_agent,created_at from erp_audit_events where tenant_key=$1 order by id desc limit 1000', [t]);
+            const r = await pool.query(`select id,revision,user_id,action,changes,ip_address,user_agent,created_at from erp_audit_events where tenant_key=$1 and action<>'manager-activity' order by id desc limit 1000`, [t]);
             return json(res, 200, { items: r.rows });
         }
         if (url === '/api/audit' && req.method === 'DELETE') {
             if (!admin(a.user))
                 return json(res, 403, { error: 'admin_required' });
             const range = String(requestUrl.searchParams.get('range') || '30d'), days = { day: 1, '7d': 7, '30d': 30, '365d': 365 }, windowSql = range === 'all' ? '' : `and created_at>=now()-($3||' days')::interval`;
-            const q = await pool.query(`delete from erp_audit_events e where tenant_key=$1 ${windowSql} and action not in('setup','setup-after-reset','reset-existing-login','vendor-force-password-change') and not exists(select 1 from jsonb_array_elements(case when jsonb_typeof(coalesce(e.changes,'[]'::jsonb))='array' then coalesce(e.changes,'[]'::jsonb) else '[]'::jsonb end) x where x->>'collection'=any($2::text[]))`, range === 'all' ? [t, CRITICAL_AUDIT_COLLECTIONS] : [t, CRITICAL_AUDIT_COLLECTIONS, String(days[range] || 30)]);
+            const q = await pool.query(`delete from erp_audit_events e where tenant_key=$1 ${windowSql} and action not in('setup','setup-after-reset','reset-existing-login','vendor-force-password-change','manager-activity') and not exists(select 1 from jsonb_array_elements(case when jsonb_typeof(coalesce(e.changes,'[]'::jsonb))='array' then coalesce(e.changes,'[]'::jsonb) else '[]'::jsonb end) x where x->>'collection'=any($2::text[]))`, range === 'all' ? [t, CRITICAL_AUDIT_COLLECTIONS] : [t, CRITICAL_AUDIT_COLLECTIONS, String(days[range] || 30)]);
             const retained = await pool.query(`select count(*)::int count from erp_audit_events e where tenant_key=$1 and exists(select 1 from jsonb_array_elements(case when jsonb_typeof(coalesce(e.changes,'[]'::jsonb))='array' then coalesce(e.changes,'[]'::jsonb) else '[]'::jsonb end) x where x->>'collection'=any($2::text[]))`, [t, CRITICAL_AUDIT_COLLECTIONS]);
             return json(res, 200, { ok: true, deletedTechnical: q.rowCount || 0, retainedCritical: Number(retained.rows[0]?.count || 0) });
         }
@@ -546,7 +593,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, Number(e?.statusCode || 500), { error: e?.message || 'Internal server error' });
     }
 });
-async function start() { await runMigrations(); const storageMigration = await migrateLegacyFullStates(); if (storageMigration.migrated)
+async function start() { await runMigrations(); setInterval(() => void drainManagerAlerts().catch(() => console.error('Activity outbox unavailable')), 10000).unref(); const storageMigration = await migrateLegacyFullStates(); if (storageMigration.migrated)
     console.log(`Migrated ${storageMigration.migrated} legacy state(s) to entity storage`); const mirrorInit = await initializeEntityMirrorMetadata().catch(e => { console.warn('Entity mirror metadata initialization failed', e?.message || e); return null; }); if (mirrorInit)
     console.log(`Entity mirror read source ready: ${mirrorInit.ready}/${mirrorInit.total}`); await migrateLegacyFiles().catch(e => console.warn('Legacy file migration failed', e?.message || e)); await migrateLegacyArchives().catch(e => console.warn('Legacy archive migration failed', e?.message || e)); await repairLegacyResetStates().catch(e => console.warn('Legacy reset compatibility repair failed', e?.message || e)); await backupBeforeUpgrade(appVersion).catch(e => console.warn('Pre-upgrade snapshot failed', e?.message || e)); if (vendorMode) {
     await ensureVendorSchema();

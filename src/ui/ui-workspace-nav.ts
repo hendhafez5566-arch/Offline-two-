@@ -3,9 +3,8 @@ import { Store } from './store-view';
 import { Commercial } from '../commercial/product';
 import { Accounting } from '../accounting/engine';
 import { Invoices } from '../accounting/invoices';
-import { Auth } from '../security/auth';
 import { Seed } from '../core/seed';
-import { Nav, SuiteWorkspaceNav, HiddenCorePages } from './navigation';
+import { DailyWorkspaceLayout, Nav, SuiteWorkspaceNav, HiddenCorePages } from './navigation';
 import { WorkCenter } from '../core/late-bindings';
 import { UI } from '../core/late-bindings';
 import { UiBaseMethods } from '../core/late-bindings';
@@ -13,14 +12,53 @@ import { UIDocument } from './ui-fonts';
 import { AccessControl } from '../security/access-control';
 const UI_WorkspaceNav = {
     workspaces(){
-        const configured=Store.get('settings').workspaces||[],known=new Set(Seed.settings.workspaces.flatMap(w=>w.pages));
-        const rows=Seed.settings.workspaces.map(def=>{const saved=configured.find(w=>w.id===def.id);return {...def,active:saved?.active!==false,pages:[...def.pages,...(saved?.pages||[]).filter(p=>!known.has(p)&&p!=='vendorowner')].filter(p=>!HiddenCorePages.has(p))}}).filter(w=>w.active&&w.id!=='control');
-        if(!AccessControl.currentUser())return rows;
-        return rows.filter(w=>w.pages.some(p=>AccessControl.can(p)));
+        const configured = Store.get('settings').workspaces || [];
+        const definitions = Seed.settings.workspaces;
+        const known = new Set(definitions.flatMap(w => w.pages));
+        return DailyWorkspaceLayout.flatMap(section => {
+            const primary = definitions.find(w => w.id === section.id);
+            const pages = section.sources.flatMap(source => {
+                const def = definitions.find(w => w.id === source);
+                const saved = configured.find(w => w.id === source);
+                if (saved?.active === false) return [];
+                return [...def.pages, ...(saved?.pages || []).filter(p => !known.has(p))];
+            });
+            if (section.id === 'finance' && configured.find(w => w.id === 'finance')?.active !== false) {
+                pages.push('cheques','assets','loans','budgets');
+            }
+            const workspace = {...primary, ...section, pages:[...new Set(pages)].filter(p => !HiddenCorePages.has(p))};
+            return this.workspaceModules(workspace).length ? [workspace] : [];
+        });
     },
     activeWorkspace(){return this.workspaces().find(w=>w.id===this.workspaceId)||null},
-    workspaceForPage(page){return this.workspaces().find(w=>(w.pages||[]).includes(page))||null},
-    workspaceModules(ws=this.activeWorkspace()){if(!ws)return[];if(SuiteWorkspaceNav[ws.id])return SuiteWorkspaceNav[ws.id].filter(m=>ws.pages.includes(m[0])&&!HiddenCorePages.has(m[0])&&AccessControl.can(m[0]));const meta=Nav.flatMap(g=>g[1]);return (ws.pages||[]).map(p=>meta.find(m=>m[0]===p)).filter(Boolean).filter(m=>m[0]!=='vendorowner'&&!HiddenCorePages.has(m[0])).filter(m=>AccessControl.can(m[0]))},
+    workspaceForPage(page){
+        const workspaces = this.workspaces();
+        return workspaces.find(w => w.pages.includes(page))
+            || workspaces.find(w => w.sources.some(id => Seed.settings.workspaces.find(def => def.id === id)?.pages.includes(page)))
+            || null;
+    },
+    workspaceModules(ws=this.activeWorkspace()){
+        if (!ws) return [];
+        const standard = Nav.flatMap(group => group[1]);
+        const metadata = [...(SuiteWorkspaceNav[ws.id] || []), ...standard];
+        const pages = new Set(ws.pages);
+        const modules = [];
+        for (const item of metadata) {
+            const [page] = item;
+            if (!pages.has(page) || page === 'vendorowner' || !AccessControl.can(page)) continue;
+            pages.delete(page);
+            if (['umrah-contracts','umrah-procurement','purchaseorders'].includes(page)) {
+                modules.push([...item.slice(0,4),'المشتريات والتعاقدات']);
+            } else if (['assets','loans','budgets','accruals'].includes(page)) {
+                modules.push([...item.slice(0,4),'المحاسبة المتقدمة']);
+            } else if (page === 'suppliers') {
+                modules.push([...item.slice(0,4),'الفواتير والمدفوعات']);
+            } else {
+                modules.push(item);
+            }
+        }
+        return modules;
+    },
     captureNavLocation(){return{type:'page',page:this.current||'dashboard',workspaceId:this.workspaceId||'',focusId:this.focusId||''}},
     navKey(loc){return loc?`page:${loc.workspaceId||''}:${loc.page||''}:${loc.focusId||''}`:''},
     restoreNavHistory(history:unknown){this.navHistory=Array.isArray(history)?history.slice(-30):[]},
@@ -29,7 +67,15 @@ const UI_WorkspaceNav = {
     navModuleActive(p){return this.current===p},
     openModule(p){return this.openPage(p)},
     openWorkspaceModule(p,e){e?.preventDefault?.();e?.stopPropagation?.();if(typeof p!=='string'||!p)return toast('مسار الوحدة غير صالح','error');const allowed=this.workspaceModules().some(x=>x[0]===p);if(!allowed)return toast('الوحدة المطلوبة غير متاحة','error');this.setSidebarOpen(false);return this.openPage(p)},
-    openWorkspace(id,opts: any={}){const ws=this.workspaces().find(w=>w.id===id);if(!ws)return toast('القسم غير موجود أو موقوف','error');const modules=this.workspaceModules(ws);if(!modules.length)return toast('لا توجد وحدات متاحة لك داخل هذا القسم','warning');if(!opts.skipHistory&&!this._navRestoring)this.pushNavLocation();this.workspaceId=id;this.current=id==='umrah'?modules[0][0]:'dashboard';this.focusId='';this.setSidebarOpen(false);this.closeMenus();this.renderNav();UIDocument.getElementById('pageTitle').textContent=ws.name;UIDocument.getElementById('pageSubtitle').textContent=ws.description||'مساحة عمل';this.renderCurrent();this.updateNavButtons()},
+    openWorkspace(id,opts: any={}){
+        const sectionId = DailyWorkspaceLayout.find(section => section.sources.includes(id))?.id || id;
+        const workspace = this.workspaces().find(w => w.id === sectionId);
+        if (!workspace) return toast('القسم غير موجود أو موقوف','error');
+        const modules = this.workspaceModules(workspace);
+        const preferred = {sales:'customers',umrah:'umrah-programs',finance:'invoices',admin:'settings'}[sectionId];
+        const landing = modules.find(([page]) => page === preferred) || modules[0];
+        return this.openPage(landing[0], '', opts);
+    },
     backHome(opts: any={}){if(!opts.skipHistory&&!this._navRestoring&&!(this.current==='dashboard'&&!this.workspaceId))this.pushNavLocation();this.workspaceId='';this.current='dashboard';this.focusId='';this.openPage('dashboard','',{skipHistory:true,keepWorkspace:true,forceNav:true});this.updateNavButtons()},
     filterReportCards(input){const q=S(input.value).trim().toLowerCase();UIDocument.querySelectorAll('#reportGrid .report-card').forEach(c=>c.style.display=!q||S(c.dataset.search).includes(q)?'':'none')},
     pageMeta(p=this.current){if(p==='customer-more')return[p,'customers','المزيد','ملف العميل الكامل والإجراءات'];return Nav.flatMap(x=>x[1]).find(x=>x[0]===p)||Object.values(SuiteWorkspaceNav).flat().find(x=>x[0]===p)||[p,'file',p,'']},
@@ -47,12 +93,12 @@ const UI_WorkspaceNav = {
     workspaceNavItems(mods){
         const groups:Array<{name:string,items:any[]}>=[];
         for(const item of mods.filter(m=>m[0]!=='umrah-dashboard')){const name=item[4]||'العمل اليومي';let group=groups.find(g=>g.name===name);if(!group){group={name,items:[]};groups.push(group)}group.items.push(item)}
-        return `<nav class="section-navigation" aria-label="وظائف القسم"><button type="button" class="section-tab ${this.current==='dashboard'||this.current==='umrah-dashboard'?'active':''}" data-ui-workspace="${esc(this.workspaceId)}">ملخص القسم</button>${groups.map(g=>g.items.length===1?`<button type="button" class="section-tab ${this.navModuleActive(g.items[0][0])?'active':''}" data-workspace-page="${g.items[0][0]}">${esc(g.items[0][2])}</button>`:`<details class="section-nav-group ${g.items.some(i=>this.navModuleActive(i[0]))?'active':''}"><summary>${esc(g.name)}</summary><div class="section-nav-menu">${g.items.map(i=>`<button type="button" class="nav-btn ${this.navModuleActive(i[0])?'active':''}" data-workspace-page="${i[0]}">${esc(i[2])}</button>`).join('')}</div></details>`).join('')}</nav>`;
+        return `<nav class="section-navigation" aria-label="وظائف القسم">${groups.map(g=>g.items.length===1?`<button type="button" class="section-tab ${this.navModuleActive(g.items[0][0])?'active':''}" data-workspace-page="${g.items[0][0]}">${esc(g.items[0][2])}</button>`:`<details class="section-nav-group ${g.items.some(i=>this.navModuleActive(i[0]))?'active':''}"><summary>${esc(g.name)}</summary><div class="section-nav-menu">${g.items.map(i=>`<button type="button" class="nav-btn ${this.navModuleActive(i[0])?'active':''}" data-workspace-page="${i[0]}">${esc(i[2])}</button>`).join('')}</div></details>`).join('')}</nav>`;
     },
     sectionNavigation(){const ws=this.activeWorkspace();return ws?this.workspaceNavItems(this.workspaceModules(ws)):''},
     workspaceAccordionToggle(el){if(!el?.open)return;const group=el.parentElement?.closest?.('.workspace-accordion');if(!group)return;for(const other of group.children)if(other!==el&&other instanceof HTMLDetailsElement&&other.open)other.open=false},
     renderNav(){
-        const ws=this.activeWorkspace(),home=`<button type="button" class="nav-btn ${!ws?'active':''}" data-main-home="1" data-ui-back-home="1"><span class="nav-ico">${icon('dashboard')}</span><span class="nav-copy"><b>مساحة عملي</b></span></button>`;
+        const ws=this.activeWorkspace(),home=`<button type="button" class="nav-btn ${!ws?'active':''}" data-main-home="1" data-ui-back-home="1"><span class="nav-ico">${icon('dashboard')}</span><span class="nav-copy"><b>الرئيسية</b></span></button>`;
         const sections=this.workspaces().map(w=>`<button type="button" class="nav-btn ${ws?.id===w.id?'active':''}" data-workspace-home="${esc(w.id)}" data-ui-workspace="${esc(w.id)}"><span class="nav-ico">${icon(w.icon||'file')}</span><span class="nav-copy"><b>${esc(w.name)}</b></span></button>`).join('');
         UIDocument.getElementById('nav').innerHTML=`<nav class="main-section-nav" aria-label="الأقسام الرئيسية">${home}${sections}</nav><div class="mobile-side-tools"><button class="btn small ghost" data-ui-mobile-search="1">بحث</button><button class="btn small danger" data-auth-logout="1">خروج</button></div>`;
     },
@@ -66,6 +112,9 @@ const UI_WorkspaceNav = {
     updateTopbar(){const n=Commercial.notifications(),b=UIDocument.getElementById('notificationBadge');if(b){b.textContent=n.length>99?'99+':n.length;b.classList.toggle('hidden',!n.length)}this.updateNavButtons();this.updateShortcutButton()},
     updateNavButtons(){const backs=[...UIDocument.querySelectorAll('[data-global-nav="back"]')],ups=[...UIDocument.querySelectorAll('[data-global-nav="up"]')];for(const back of backs)back.disabled=!this.navHistory.length;const canUp=this.current!=='dashboard'||!!this.workspaceId;for(const up of ups)up.disabled=!canUp},
     goBack(){const loc=this.navHistory.pop();if(!loc){this.updateNavButtons();return toast('لا يوجد مكان سابق للرجوع إليه','warning')}return this.restoreNavLocation(loc)},
-    goUp(){if(this.current!=='dashboard'&&this.workspaceId){this.pushNavLocation();return this.openWorkspace(this.workspaceId,{skipHistory:true})}if(this.current==='dashboard'&&this.workspaceId){this.pushNavLocation();return this.backHome({skipHistory:true})}return toast('أنت بالفعل في أعلى مستوى','warning')}
+    goUp(){
+        if (this.current !== 'dashboard' || this.workspaceId) return this.backHome();
+        return toast('أنت بالفعل في أعلى مستوى','warning');
+    }
 };
 export { UI_WorkspaceNav };

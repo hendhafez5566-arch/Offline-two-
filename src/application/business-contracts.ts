@@ -310,6 +310,7 @@ interface BusinessSettlement {
     rate: number;
 }
 interface BusinessVoucherFields {
+    confirmVoucher?: (message: string) => boolean;
     amount?: BusinessNumber;
     partyType?: string;
     partyId?: string;
@@ -628,6 +629,8 @@ interface TourismService {
     date: string;
     status: string;
     externalCost?: BusinessNumber;
+    accountingRole?: string;
+    remittanceInSaleCurrency?: number;
     supplierId?: string;
     customerId: string;
     agentId?: string;
@@ -656,6 +659,8 @@ interface TourismBooking {
     reopenReason?: string;
 }
 interface TourismWorkflowDeps {
+    money: BusinessMoneyPort;
+    baseCurrency(): string;
     repository: {
         services: TourismService[];
         bookings: TourismBooking[];

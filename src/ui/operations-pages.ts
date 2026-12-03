@@ -1,8 +1,8 @@
-import { APP, EPS, N, byId, esc, formatDate, icon, live, money, sl } from '../core/runtime';
+import { APP, EPS, N, byId, esc, formatDate, icon, live, money, sl, today } from '../core/runtime';
 import { OperationsPageQueries } from '../application/operations-page-queries';
 import { composeOperationsPageDeps } from '../core/late-bindings';
 const opsPageDeps = () => composeOperationsPageDeps();
-import { Commercial } from '../commercial/product';
+import { BranchScope, Commercial } from '../commercial/product';
 import { Currency } from '../accounting/currency-periods';
 import { Invoices } from '../accounting/invoices';
 import { Transactions } from '../accounting/transactions';
@@ -15,12 +15,33 @@ import { WorkCenter } from './work-center';
 import { HiddenCorePages } from './navigation';
 const Pages_Operations = {
     dashboard(){
-        const ws=UI.activeWorkspace(),user=AccessControl.currentUser(),modules=ws?UI.workspaceModules(ws):[],allowed=new Set(ws?.pages||[]);
-        const work=WorkCenter.items().filter(x=>!HiddenCorePages.has(x.page)&&AccessControl.can(x.page)&&(!ws||allowed.has(x.page))),shown=work.slice(0,30);
-        const primary=modules.filter(m=>AccessControl.can(m[0],'add')&&/new$/.test(m[0])).slice(0,2).map(m=>`<button class="btn primary" data-ui-page="${esc(m[0])}">${esc(m[2])}</button>`).join('');
+        const work = WorkCenter.items().filter(x => !HiddenCorePages.has(x.page) && AccessControl.can(x.page));
+        const shown = work.slice(0, 30);
+        const primary = [
+            AccessControl.can('invoices','add') ? '<button class="btn primary" data-clean-action="newInvoice" data-clean-kind="customer">فاتورة مبيعات</button>' : '',
+            AccessControl.can('receipts','add') ? '<button class="btn ghost" data-form-open="receipt">سند قبض</button>' : '',
+            AccessControl.can('umrah-bookings','add') ? '<button class="btn ghost" data-ui-page="umrah-bookings">الحجوزات</button>' : '',
+        ].join('');
+        const base = OperationsPageQueries.baseCurrency(opsPageDeps());
+        const balances = [];
+        if (AccessControl.can('invoices')) {
+            const invoices = OperationsPageQueries.collection(opsPageDeps(),'invoices');
+            const sales = invoices.filter(x => x.kind === 'customer' && x.status !== 'draft' && live(x));
+            const metrics = Invoices.listMetrics(sales);
+            balances.push([`${sales.filter(x => N(metrics.get(x.id)?.remaining) > EPS).length}`, 'فواتير مبيعات غير مسددة']);
+            balances.push([`${new Set(sales.filter(x => (x.partyType || 'customer') === 'customer' && x.dueDate && x.dueDate < today() && N(metrics.get(x.id)?.remaining) > EPS).map(x => x.partyId)).size}`, 'عملاء متأخرون في السداد']);
+        }
+        const companyWide = !BranchScope.currentId();
+        if (companyWide && AccessControl.can('treasury')) balances.push([money(Insights.treasuryBase(),base),'رصيد الخزينة والبنوك']);
+        if (companyWide && AccessControl.can('suppliers') && AccessControl.canViewCosts()) balances.push([money(Insights.supplierPayablesBase(),base),'مستحقات الموردين']);
+        if (companyWide && AccessControl.can('reports') && AccessControl.canViewCosts()) {
+            const month = Insights.rangePnL(today().slice(0,7)+'-01',today());
+            balances.push([money(month.revenue,base),'إيرادات الشهر'],[money(month.expense,base),'مصروفات الشهر']);
+        }
+        const summary = balances.length ? `<div class="workspace-summary">${balances.map(([value,label]) => `<span><b>${esc(value)}</b> ${esc(label)}</span>`).join('')}</div>` : '';
         const tasks=shown.map(x=>`<tr><td><b>${esc(x.title)}</b><div class="muted text-sm">${esc(x.text)}</div></td><td>${esc(x.group)}</td><td><span class="badge ${x.level==='critical'?'red':x.level==='warning'?'orange':'gray'}">${x.level==='critical'?'عاجل':x.level==='warning'?'يحتاج متابعة':'متابعة'}</span></td><td><button class="btn small ghost" data-work-action="open" data-work-page="${esc(x.page)}" data-work-id="${esc(x.recordId||'')}">${esc(x.action||'فتح')}</button></td></tr>`);
         const shortcuts=UI.shortcuts().map(p=>{const m=UI.pageMeta(p);return `<button class="btn ghost" data-ui-page="${esc(p)}">${esc(m[2])}</button>`}).join('');
-        return UI.pageHeader(ws?.name||`مساحة عمل ${user?.name||''}`,ws?.description||'الأعمال التي تحتاج متابعتك حسب صلاحياتك والفرع الحالي.',primary)+`<div class="workspace-summary"><span><b>${work.length}</b> تحتاج متابعة</span><span><b>${work.filter(x=>x.level==='critical').length}</b> عاجلة</span><span><b>${work.filter(x=>x.level==='warning').length}</b> تحتاج مراجعة</span></div><section class="workspace-daily"><div class="card-head"><h3>العمل المطلوب الآن</h3></div>${UI.table(['المطلوب','المجال','الأولوية','الإجراء'],tasks,'لا توجد أعمال عاجلة ضمن صلاحياتك حاليًا.')}</section>${!ws&&shortcuts?`<section class="workspace-shortcuts"><h3>اختصاراتي</h3>${shortcuts}</section>`:''}${ws?`<section class="workspace-directory"><h3>وظائف القسم</h3><div class="workspace-function-list">${modules.map(m=>`<button type="button" class="workspace-function" data-ui-page="${esc(m[0])}"><b>${esc(m[2])}</b><small>${esc(m[3]||'')}</small></button>`).join('')}</div></section>`:''}`;
+        return UI.pageHeader('الرئيسية','',primary)+summary+`<section class="workspace-daily"><div class="card-head"><h3>تحتاج متابعة أو اعتماد (${work.length})</h3></div>${UI.table(['المطلوب','المجال','الأولوية','الإجراء'],tasks,'لا توجد عمليات تحتاج المتابعة.')}</section>${shortcuts?`<section class="workspace-shortcuts"><h3>اختصاراتي</h3>${shortcuts}</section>`:''}`;
     },
     crm(){return CleanPages.crm()},
     quotations(){return CleanPages.quotations()},

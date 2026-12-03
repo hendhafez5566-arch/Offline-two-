@@ -416,6 +416,26 @@ run('bank reconciliation refuses malformed statement balance without changing bo
  return {invalidBalancesRejected:true,matched:true};
 });
 
+for(const kind of ['customer','supplier'])run('cash '+kind+' duplicate and excess confirmation',()=>{
+ const t=createTreasury(), party=kind==='customer'?Transactions.addCustomer({name:'QA cash'}):Transactions.addSupplier({name:'QA cash',currency:'EGP'});
+ const inv=invoice(party,50000,kind), outgoing=kind==='supplier';
+ const post=fields=>outgoing?Transactions.addPayment(fields,{ignoreApproval:true}):Transactions.addReceipt(fields);
+ const rows=()=>outgoing?DB.data.payments:DB.data.receipts;
+ const fields={date,partyType:kind,partyId:party.id,treasuryId:t.id,amount:30000,currency:'EGP',paymentMethod:'cash',invoiceId:inv.id};
+ const first=post(fields), journalCount=DB.data.journals.length, voucherCount=rows().length, before=Accounting.treasuryBalance(t.id);
+ let duplicatePrompt='', excessPrompt='';
+ try {post({...fields,invoiceId:'',confirmVoucher:msg=>{duplicatePrompt=msg;return false}})} catch(error){assert(/إيقاف الحفظ/.test(error.message),'expected duplicate rejection')}
+ assert(duplicatePrompt.includes(first.no),'identified first voucher without invoice link');
+ try {post({...fields,confirmVoucher:msg=>{if(msg.includes(first.no))return true;excessPrompt=msg;return false}})} catch(error){assert(/إيقاف الحفظ/.test(error.message),'expected excess rejection')}
+ assert(excessPrompt.includes('دفعة مقدمة'),'show advance before posting');
+ assert(rows().length===voucherCount&&DB.data.journals.length===journalCount,'decline leaves no duplicate voucher or journal');
+ within(Accounting.treasuryBalance(t.id),before,'cash stays unchanged after declining');
+ const approved=post({...fields,confirmVoucher:()=>true});
+ assert(first.id!==approved.id&&rows().length===voucherCount+1,'distinct authorized movement');
+ within(approved.allocations[0].invoiceAmount,20000,'amount allocated to selected invoice');
+ return {duplicatePrompt:true,excessPrompt:true};
+});
+
 const failed=results.filter(x=>x.status==='FAIL');
 console.log(JSON.stringify({total:results.length,passed:results.length-failed.length,failed:failed.length,results},null,2));
 if(failed.length)process.exit(1);

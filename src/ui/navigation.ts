@@ -8,11 +8,12 @@ const Nav:any[]=[
  ['السياحة والخدمات',[['services','services','السياحة والخدمات','تأشيرات وطيران وفنادق ونقل ورحلات']]],
  ['المشتريات والمخزون',[['umrah-contracts','documents','التعاقدات والمخزون','سعات مشتركة للبرامج والخدمات'],['umrah-procurement','accounts','التزامات البرامج','طلبات التوفير والتزامات الموردين'],['suppliers','suppliers','الموردون','الالتزامات والعقود والحركة'],['purchaseorders','suppliers','أوامر الشراء','الطلب والاعتماد والاستلام قبل فاتورة المورد']]],
  ['المالية والمحاسبة',[['invoices','invoices','الفواتير','مبيعات وموردين وتسويات'],['receipts','receipts','سندات القبض','التحصيل والتخصيص وطرق الدفع'],['payments','payments','سندات الصرف','السداد والاعتمادات'],['expenses','expenses','المصروفات','مدفوع ومستحق ومقدم'],['settlements','suppliers','التسويات والإلغاءات','تسويات الموردين والعملاء ورسوم الإلغاء والشطب'],['accruals','clock','الاستحقاقات والإيراد المؤجل','إيراد مقدم ومستحق والاعتراف حسب تاريخ الخدمة'],['assets','accounts','الأصول الثابتة','سجل الأصول والإهلاك والاستبعاد'],['loans','payments','القروض والمخصصات','التمويل والفوائد والمخصصات'],['budgets','reports','الموازنات','موازنات الحسابات ومراكز التكلفة ومقارنة الفعلي'],['cheques','documents','الشيكات','واردة وصادرة والتحصيل والارتداد'],['treasury','treasury','الخزن والبنوك','السيولة والتحويل والمطابقة'],['journal','journal','القيود اليومية','القيود اليدوية والمرحلة'],['accounts','accounts','دليل الحسابات','شجرة الحسابات المحمية'],['trial','trial','ميزان المراجعة','الحركة والأرصدة'],['costcenters','costcenters','مراكز التكلفة','تحليل الربحية'],['currencies','currencies','العملات وأسعار الصرف','الأسعار وإعادة التقييم'],['taxes','reports','الضرائب','الأكواد وحسابات المدخلات والمخرجات'],['periods','clock','الفترات المالية','الفتح والإقفال والسنة المالية']]],
- ['التقارير والرقابة',[['workcenter','activity','مركز العمل اليومي','كل ما يحتاج تنفيذًا الآن في مكان واحد'],['owner','dashboard','لوحة الإدارة','المؤشرات التنفيذية للإدارة العليا'],['reports','reports','التقارير','مالية وتشغيلية وضريبية'],['approvals','shield','الاعتمادات','العمليات التي تنتظر قرارًا'],['audit','audit','الرقابة المالية','فحص سلامة القيود والبيانات'],['activity','activity','سجل النشاط','من فعل ماذا ومتى']]],
+ ['التقارير والرقابة',[['workcenter','activity','مركز العمل اليومي','كل ما يحتاج تنفيذًا الآن في مكان واحد'],['owner','dashboard','لوحة الإدارة','المؤشرات التنفيذية للإدارة العليا'],['reports','reports','التقارير','مالية وتشغيلية وضريبية'],['approvals','shield','الاعتمادات','العمليات التي تنتظر قرارًا'],['audit','audit','الرقابة المالية','فحص سلامة القيود والبيانات']]],
  ['الإدارة والإعدادات',[['market-readiness','check','جاهزية البيع والتشغيل','فحص ذاتي قبل تسليم النظام للعميل'],['quick-guide','info','دليل البدء السريع','خطوات إعداد الشركة وبدء أول دورة عمل'],['users','users','المستخدمون والصلاحيات','الدخول والأدوار وحدود الاعتماد'],['branches','customers','الفروع','الفروع وصلاحيات الوصول'],['documents','documents','مركز المستندات','الأرشيف والمرفقات'],['sessions','users','الجلسات والأجهزة','الأجهزة المتصلة وإنهاء الجلسات'],['dataexchange','csv','استيراد وتصدير','Excel وCSV ونقل البيانات'],['support','info','الدعم وحالة النظام','التشخيص والترخيص وحالة الاتصال'],['settings','settings','الإعدادات','بيانات الشركة والسياسات والطباعة']]]
 ];
 
 const adminNav=Nav.find(x=>x[0]==='الإدارة والإعدادات')?.[1];
+if(adminNav)adminNav.push(['activity','activity','سجل النشاط والتنبيهات','متابعة العمليات وقنوات التنبيه']);
 if(adminNav&&!adminNav.some(x=>x[0]==='period-archiving'))adminNav.splice(1,0,['backup-center','backup','النسخ الاحتياطي والاستعادة','نسخ كاملة + استعادة + نسخ خادمية'],['period-archiving','archive','الأرشفة الذكية','إغلاق الفترات والأرشيف وصحة البيانات']);
 
 // Canonical section metadata; route identifiers stay stable for stored links and permissions.
@@ -74,13 +75,20 @@ const SuiteWorkspaceNav = {
 // Simplified product scope: keep historic routes, records and accounting engines intact.
 // Hiding a module is a presentation decision, never a data-deletion migration.
 const HiddenCorePages = new Set([
- 'crm','budgets','loans','assets','cheques','branches','market-readiness','quick-guide',
+ 'crm','branches','market-readiness','quick-guide',
  'owner','workcenter','umrah-hajj-services','umrah-tripops','umrah-incidents',
+ 'umrah-dashboard','umrah-program-new','umrah-booking-new','umrah-seasons','umrah-costing',
+ 'umrah-visas','umrah-hotels','umrah-flights','umrah-transport','umrah-trip-ready',
+ 'umrah-control','umrah-settings','umrah-documents',
  'umrah-program-workspace','umrah-booking-resume'
 ]);
-for (const [workspace, items] of Object.entries(SuiteWorkspaceNav)) {
- SuiteWorkspaceNav[workspace] = items.filter(item => !HiddenCorePages.has(item[0]));
-}
+// Keep metadata for legacy routes even when the daily navigation omits them.
+const DailyWorkspaceLayout = [
+ { id:'sales', name:'العملاء والمبيعات', sources:['sales'] },
+ { id:'umrah', name:'السياحة والعمرة', sources:['umrah','tourism'] },
+ { id:'finance', name:'الحسابات والتقارير', sources:['finance','procurement'] },
+ { id:'admin', name:'الإدارة والإعدادات', sources:['admin'] }
+];
 
 const PageTheme:Record<string,string[]>={};
 for(const p of [...Nav.flatMap(g=>g[1]),...Object.values(SuiteWorkspaceNav).flat()].map(x=>x[0]))PageTheme[p]=['#087f82','#e8f4f4'];
@@ -135,4 +143,4 @@ const SearchSelect={
  enhanceDocument(root=document){if(!root?.querySelectorAll)return;const doc=root.ownerDocument||globalThis.document||root;this.styles(doc);this.bindDocument(doc);NumericUX.enhanceDocument(root);root.querySelectorAll('select').forEach(s=>s.dataset.searchSelectReady==='1'?this.sync(s):this.enhance(s))}
 };
 __set_SearchSelect(SearchSelect);
-export { Nav, NumericUX, PageGroup, PageTheme, RecentEntities, SearchSelect, SuiteWorkspaceNav, HiddenCorePages, adminNav };
+export { DailyWorkspaceLayout, Nav, NumericUX, PageGroup, PageTheme, RecentEntities, SearchSelect, SuiteWorkspaceNav, HiddenCorePages, adminNav };

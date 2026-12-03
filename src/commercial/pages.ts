@@ -4,6 +4,8 @@ import { CommercialPageQueries } from '../application/commercial-page-queries';
 import { BranchScope, Commercial, CommercialSupport, EditionDefinitions } from './product';
 import { Currency } from '../accounting/currency-periods';
 import { Accounting } from '../accounting/engine';
+import { Invoices } from '../accounting/invoices';
+import { UmrahCore_Cost } from '../core/umrah/data';
 import { Backup } from '../documents/attachments-backup';
 import { Auth, License } from '../security/auth';
 import { Insights } from '../finance/insights';
@@ -21,7 +23,72 @@ const CommercialPages:any={
  dataexchange(){const importTypeLabel={customers:'العملاء',suppliers:'الموردون',agents:'المندوبون'},imports=(CommercialPageQueries.collection(comPageDeps(),'dataImports')||[]).slice(0,30).map(x=>`<tr><td>${formatDateTime(x.date)}</td><td>${esc(importTypeLabel[x.type]||x.type)}</td><td>${esc(x.fileName||'-')}</td><td>${x.added}</td><td>${x.skipped}</td></tr>`);return Pages.head('استيراد وتصدير البيانات','استيراد من إكسل أو ملف CSV مع معاينة قبل الحفظ. السجلات الموجودة لا تُحذف تلقائيًا.')+`<div class="settings-grid"><div class="card"><h3>استيراد العملاء</h3><p class="muted">يمكن مطابقة أسماء الأعمدة العربية أو الأجنبية تلقائيًا.</p><label class="btn primary">اختيار إكسل / ملف CSV<input type="file" hidden accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" data-commercial-preview="customers"></label> <button class="btn ghost" data-commercial-template="customers">تنزيل نموذج</button></div><div class="card"><h3>استيراد الموردين</h3><label class="btn primary">اختيار إكسل / ملف CSV<input type="file" hidden accept=".csv,.xlsx" data-commercial-preview="suppliers"></label> <button class="btn ghost" data-commercial-template="suppliers">تنزيل نموذج</button></div><div class="card"><h3>استيراد المندوبين</h3><label class="btn primary">اختيار إكسل / ملف CSV<input type="file" hidden accept=".csv,.xlsx" data-commercial-preview="agents"></label> <button class="btn ghost" data-commercial-template="agents">تنزيل نموذج</button></div><div class="card"><h3>تصدير البيانات</h3><div class="action-menu-grid"><button class="btn soft" data-commercial-export="customers">العملاء — ملف CSV</button><button class="btn soft" data-commercial-export="suppliers">الموردون — ملف CSV</button><button class="btn soft" data-commercial-export="agents">المندوبون — ملف CSV</button><button class="btn success" data-ui-page="backup-center">النسخ الاحتياطي والاستعادة</button></div></div></div><div class="card mt-16"><h3>سجل الاستيراد</h3>${UI.table(['التاريخ','النوع','الملف','تمت إضافته','تم تخطيه'],imports,'لا توجد عمليات استيراد',{export:false})}</div>`},
  support(){setTimeout(()=>CommercialPages.loadSupport(),0);const connected=ServerStore.available===true,company=ServerStore.company||{};return Pages.head('مركز الدعم وحالة النظام','بيانات تشخيص تساعد الدعم الفني بدون الدخول لقاعدة البيانات يدويًا.')+`<div id="commercialSupport"><div class="grid kpi-grid">${UI.kpi('الخادم',connected?'متصل':'جارٍ التحقق',`v${esc(APP.version)}`,connected?'good':'warn','check')}${UI.kpi('قاعدة التشغيل','جاري الحساب','قاعدة بيانات مركزية','info','treasury')}${UI.kpi('المرفقات','جاري الحساب',`${(CommercialPageQueries.collection(comPageDeps(),'attachments')||[]).length} سجل`,'purple','documents')}${UI.kpi('الجلسات','جاري الحساب','من الخادم','warn','users')}</div><div class="split-equal mt-16"><div class="card"><h3>هوية النسخة</h3><div class="mini-list mt-12"><div class="mini-row"><span>معرّف الشركة</span><b>${esc(company.companyId||CommercialPageQueries.root(comPageDeps())?.company?.companyId||'-')}</b></div><div class="mini-row"><span>المنتج</span><b>${esc(APP.name)} • ${esc(APP.product)}</b></div><div class="mini-row"><span>المطور</span><b>${esc(APP.manufacturer)}</b></div><div class="mini-row"><span>الإصدار الحالي</span><b>v${esc(APP.version)}</b></div><div class="mini-row"><span>الترخيص</span><b>${esc(Commercial.licenseStatusLabel(CommercialPageQueries.root(comPageDeps())?.license||{}))} / ${esc(EditionDefinitions[CommercialPageQueries.root(comPageDeps())?.license?.edition]?.label||'غير محددة')}</b></div></div></div><div class="card"><h3>حماية البيانات</h3><p class="muted">يمكن فتح مركز النسخ والاستعادة فورًا، بينما يتم تحديث أرقام التشخيص في الخلفية.</p><button class="btn primary mt-12" data-ui-page="backup-center">فتح النسخ الاحتياطي والاستعادة</button></div></div><div class="info-note mt-16">جاري تحديث تفاصيل حالة النظام في الخلفية...</div></div>`},
  async loadSupport(){const box=document.getElementById('commercialSupport');if(!box)return;try{const d=await CommercialSupport.diagnostics();box.innerHTML=`<div class="grid kpi-grid">${UI.kpi('الخادم',d.ok?'متصل':'خطأ',`v${esc(d.version)}`,d.ok?'good':'bad','check')}${UI.kpi('قاعدة التشغيل',CommercialActions.bytes(d.databaseBytes),'قاعدة بيانات مركزية','info','treasury')}${UI.kpi('المرفقات',CommercialActions.bytes(N(d.files?.bytes)),`${d.files?.count||0} ملف`,'purple','documents')}${UI.kpi('الجلسات',d.activeSessions,'جلسة نشطة','warn','users')}</div><div class="split-equal"><div class="card"><h3>هوية النسخة</h3><div class="mini-list mt-12"><div class="mini-row"><span>معرّف الشركة</span><b>${esc(d.license?.companyId||d.company?.companyId||d.license?.installationId||'-')}</b></div><div class="mini-row"><span>المنتج</span><b>${esc(APP.name)} • ${esc(APP.product)}</b></div><div class="mini-row"><span>المطور</span><b>${esc(APP.manufacturer)}</b></div><div class="mini-row"><span>الإصدار الحالي</span><b>v${esc(d.version||APP.version)}</b></div><div class="mini-row"><span>الترخيص</span><b>${esc(Commercial.licenseStatusLabel(d.license||{}))} / ${esc(EditionDefinitions[d.license?.edition]?.label||'غير محددة')}</b></div><div class="mini-row"><span>رقم المراجعة</span><b>${d.revision}</b></div></div><button class="btn ghost mt-12" data-commercial-action="downloadDiagnostics">تنزيل ملف تشخيص</button></div><div class="card"><h3>حماية البيانات</h3><p class="muted">النسخ الكاملة الخارجية تُحفظ على جهازك أو أي خدمة تخزين سحابي. أما النسخ الخادمية فتُحفظ دون تكرار الملفات، مع الاحتفاظ بآخر 3 نسخ غير مثبتة فقط.</p><button class="btn primary mt-12" data-ui-page="backup-center">فتح النسخ الاحتياطي والاستعادة</button></div></div>`}catch(e){box.innerHTML=`<div class="danger-note">${esc(e.message)}</div>`}},
- programProfitability(){if(!Commercial.canViewCosts())throw new Error('لا تملك صلاحية مشاهدة تكاليف وربحية البرامج');const branchId=BranchScope.currentId(),rows=(CommercialPageQueries.collection(comPageDeps(),'umrahPrograms')||[]).filter(p=>!branchId||!p.branchId||p.branchId===branchId).map(p=>{const x=Commercial.programProfit(p.id);return`<tr><td>${esc(p.no||'')}</td><td>${esc(p.name)}</td><td>${x.bookings}</td><td>${money(x.sales,CommercialPageQueries.baseCurrency(comPageDeps()))}</td><td>${money(x.supplier+x.expenses+x.commissions,CommercialPageQueries.baseCurrency(comPageDeps()))}</td><td class="${x.profit>=0?'money-in':'money-out'}">${money(x.profit,CommercialPageQueries.baseCurrency(comPageDeps()))}</td><td>${fmt(x.margin,1)}%</td></tr>`});return Print.wrap('ربحية برامج العمرة',`<div class="print-meta"><span>حتى ${formatDate(today())}</span></div>`,`<table class="print-table"><thead><tr><th>الكود</th><th>البرنامج</th><th>حجوزات</th><th>الإيراد</th><th>التكلفة</th><th>النتيجة</th><th>الهامش</th></tr></thead><tbody>${rows.join('')||'<tr><td colspan="7">لا توجد برامج</td></tr>'}</tbody></table>`)}
+ programProfitability(){
+  AccessControl.require('reports','print');
+  AccessControl.requireCosts();
+  const deps = comPageDeps();
+  const base = CommercialPageQueries.baseCurrency(deps);
+  const branchId = BranchScope.currentId();
+  const branchOk = row => !branchId || !row.branchId || row.branchId === branchId;
+  const invoicesByProgram = new Map();
+  const invoices = CommercialPageQueries.collection(deps,'invoices').filter(i => branchOk(i) && i.programId && live(i) && i.status !== 'draft');
+  const metrics = Invoices.listMetrics(invoices);
+  for (const invoice of invoices) {
+   const key = invoice.programId;
+   if (!invoicesByProgram.has(key)) invoicesByProgram.set(key, {customer:{},supplier:{}});
+   const party = invoicesByProgram.get(key)[invoice.kind === 'supplier' ? 'supplier' : 'customer'];
+   const currency = invoice.currency || base;
+   const remaining = N(metrics.get(invoice.id)?.remaining);
+   if (remaining > 0) party[currency] = N(party[currency]) + remaining;
+  }
+  const programByBooking = new Map(CommercialPageQueries.collection(deps,'umrahBookings').filter(branchOk).map(booking => [booking.id,S(booking.programId)]));
+  const programByCommission = new Map(CommercialPageQueries.collection(deps,'commissions')
+   .filter(commission => commission.sourceType === 'umrah-booking' && programByBooking.has(S(commission.sourceId)))
+   .map(commission => [commission.id,programByBooking.get(S(commission.sourceId))]));
+  const programCenters = new Map(CommercialPageQueries.collection(deps,'umrahPrograms').filter(branchOk).map(program => [program.id,program.costCenterId]));
+  const commissionLines = Accounting.lines().filter(line => branchOk(line) && line.accountId === '5300');
+  const commissionProgramByJournal = new Map(commissionLines.filter(line => line.refType === 'commission')
+   .map(line => [line.journalId,programByCommission.get(line.refId)]));
+  const commissions = new Map();
+  const unallocatedCommissions = new Map();
+  for (const line of commissionLines) {
+   const programId = line.refType === 'commission' ? commissionProgramByJournal.get(line.journalId)
+    : line.refType === 'reversal' ? commissionProgramByJournal.get(line.refId) : undefined;
+   if (!programId) continue;
+   const amount = N(line.baseDebit) - N(line.baseCredit);
+   commissions.set(programId,N(commissions.get(programId)) + amount);
+   if (line.costCenterId !== programCenters.get(S(programId))) {
+    unallocatedCommissions.set(programId,N(unallocatedCommissions.get(programId)) + amount);
+   }
+  }
+  const balance = balances => Object.entries(balances || {}).map(([currency,amount]) => money(amount,currency)).join('<br>') || '—';
+  const rows = CommercialPageQueries.collection(deps,'umrahPrograms').filter(branchOk).map(program => {
+   const actual = program.costCenterId ? Commercial.programProfit(program.id) : null;
+   const due = invoicesByProgram.get(program.id);
+   const extraCommission = N(unallocatedCommissions.get(program.id));
+   let expected = '—';
+   if (live(program)) {
+    try {
+     const budget = UmrahCore_Cost.budget(program.id);
+     if (budget.avgSell > 0 && budget.lines.length) {
+      expected = money(budget.avgSell * N(program.capacity) - budget.totalAtCapacity,base);
+     }
+    } catch (error) {
+     expected = 'يتعذر تقييم الميزانية';
+    }
+   }
+   return `<tr><td><b>${esc(program.name)}</b><br>${esc(program.no||'')}</td>
+   <td>${actual ? money(actual.sales,base) : '—'}</td>
+   <td>${actual ? money(actual.collected,base) : '—'}</td><td>${balance(due?.customer)}</td>
+   <td>${actual ? money(actual.expenses+extraCommission,base) : '—'}</td><td>${money(N(commissions.get(program.id)),base)}</td><td>${balance(due?.supplier)}</td>
+   <td>${actual ? money(actual.committed,base) : '—'}</td><td>${expected}</td>
+   <td>${actual ? money(actual.profit-extraCommission,base) : '—'}</td></tr>`;
+  });
+  const headers = ['البرنامج','إيراد مرحّل','تحصيل مخصص','متبقي العملاء','تكلفة مرحّلة','منها عمولة','مستحق الموردين','أوامر شراء غير مفوترة','ربح متوقع','ربح محقق'];
+  return Print.wrap('مقارنة برامج الحج والعمرة',
+   '<div class="print-meta">الأرصدة بعملة الفاتورة. الربح المتوقع عند اكتمال السعة بسعر الفئة المرجعية. الربح المحقق من قيود مركز تكلفة البرنامج وعمولات الحجوزات المرتبطة به.</div>',
+   `<table class="print-table"><thead><tr>${headers.map(label => `<th>${label}</th>`).join('')}</tr></thead><tbody>${rows.join('')||'<tr><td colspan="10">لا توجد برامج</td></tr>'}</tbody></table>`);
+ }
 };
 Object.assign(Pages,{owner:CommercialPages.owner,branches:CommercialPages.branches,sessions:CommercialPages.sessions,dataexchange:CommercialPages.dataexchange,support:CommercialPages.support});
 

@@ -72,7 +72,7 @@ jobs:
         run: npm run build
       - name: Sync Android offline assets for browser release checks
         run: npx cap copy android
-      - name: Six-workspace UX, quotation/PO forms, role and mobile acceptance
+      - name: Five-section UX, quotation/PO forms, role and mobile acceptance
         run: python scripts/erp-ux-browser-acceptance.py
       - name: Golden print output (invoices, vouchers, statements must stay byte-identical)
         run: npm run test:golden
@@ -116,3 +116,21 @@ jobs:
       - run: npm ci
       - run: npm run format:check
       - run: npm run lint:ratchet
+  windows-offline:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: npm run build:offline
+      - run: node scripts/accounting-entrypoint-parity-check.mjs
+      - run: python -m pip install -r qa-requirements.txt
+      - run: python -m playwright install chromium
+      - run: python scripts/fix-persistence-browser.py
+      - run: python scripts/v32570-storage-rollback-browser-smoke.py
