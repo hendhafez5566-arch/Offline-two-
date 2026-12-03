@@ -1488,12 +1488,29 @@
   };
 
   // src/application/voucher-workflows.ts
+  function confirmSimilarCash(records, input, date, currency, partyType, partyId, amount) {
+    if (!input.confirmVoucher || (input.paymentMethod || "cash") !== "cash") return;
+    const similar = records.find((record) => BusinessValues.live(record) && (record.paymentMethod || "cash") === "cash" && record.partyType === partyType && record.partyId === partyId && record.treasuryId === input.treasuryId && record.date === date && record.currency === currency && Math.abs(record.amount - amount) < 1e-6);
+    if (similar && !input.confirmVoucher(`يوجد سند نقدي مشابه برقم ${similar.no} بقيمة ${amount} ${currency}. هل هذه حركة نقدية مستقلة عن السند السابق؟`)) {
+      throw new Error("تم إيقاف الحفظ. راجع السند السابق قبل تسجيل الحركة.");
+    }
+  }
+  __name(confirmSimilarCash, "confirmSimilarCash");
+  function confirmAdvance(input, baseCurrency, allocatedBase, advanceBase) {
+    if (!input.invoiceId || !input.confirmVoucher || allocatedBase <= 0 || advanceBase <= 0.01) return;
+    const fmt3 = new Intl.NumberFormat("ar-EG", { maximumFractionDigits: 6 });
+    if (!input.confirmVoucher(`سيُخصص للفاتورة ${fmt3.format(allocatedBase)} ${baseCurrency}، ويُسجل ${fmt3.format(advanceBase)} ${baseCurrency} كدفعة مقدمة. هل تريد المتابعة؟`)) {
+      throw new Error("تم إيقاف الحفظ. راجع مبلغ السند.");
+    }
+  }
+  __name(confirmAdvance, "confirmAdvance");
   var VoucherWorkflows = {
     addReceipt(d, o) {
       return d.transactions.atomic("addReceipt", () => {
         const amt = BusinessValues.number(o.amount), ptype = o.partyType || "customer", pid = o.partyId || "", date = o.date || d.clock.today(), cur = o.currency || d.repository.baseCurrency(), meta = VoucherRules.paymentMeta(o);
         VoucherRules.validateReceipt(amt, ptype, pid, o);
         VoucherRules.assertUniqueReference(d.repository.receipts, meta, o, ptype, pid, date);
+        confirmSimilarCash(d.repository.receipts, o, date, cur, ptype, pid, amt);
         let t = null;
         if (meta.paymentMethod !== "cheque") {
           t = BusinessValues.find(d.repository.treasuries, o.treasuryId);
@@ -1522,6 +1539,7 @@
           ...meta,
           createdAt: d.clock.now()
         }, lines = [], cashBase = d.money.toBase(amt, cur, date), cashAccount = meta.paymentMethod === "cheque" ? "1150" : d.accounting.ensureTreasuryAccount(t);
+        if (!pendingDraft) confirmAdvance(o, d.repository.baseCurrency(), cashBase - allocRes.leftBase, allocRes.leftBase);
         lines.push(...VoucherRules.receiptLines(d, o, amt, ptype, pid, date, cur, meta, t, cashBase, cashAccount, allocations));
         (ptype === "other" ? d.accounting.post : d.accounting.postValued)({
           date,
@@ -1571,11 +1589,11 @@
         const amt = BusinessValues.number(o.amount), ptype = o.partyType || "supplier", pid = o.partyId || "", date = o.date || d.clock.today(), cur = o.currency || d.repository.baseCurrency(), meta = VoucherRules.paymentMeta(o);
         VoucherRules.validatePayment(amt, ptype, pid, o);
         VoucherRules.assertUniqueReference(d.repository.payments, meta, o, ptype, pid, date);
+        confirmSimilarCash(d.repository.payments, o, date, cur, ptype, pid, amt);
         const cashBase = d.money.toBase(amt, cur, date);
         if (ApprovalRules.needsPaymentApproval(ignoreApproval, () => d.repository.approvalPayments(), () => d.actor(), () => cashBase)) {
-          const ap = d.approval.create("payment", {
-            ...o
-          }, cashBase);
+          const { confirmVoucher, ...approvalFields } = o;
+          const ap = d.approval.create("payment", approvalFields, cashBase);
           d.approval.requested(ap);
           return {
             pendingApproval: true,
@@ -1616,6 +1634,7 @@
           agentSettlement: o.agentSettlement ? d.clock.clone(o.agentSettlement) : null,
           createdAt: d.clock.now()
         }, lines = [];
+        if (!pendingDraft) confirmAdvance(o, d.repository.baseCurrency(), cashBase - allocRes.leftBase, allocRes.leftBase);
         lines.push(...VoucherRules.paymentLines(d, o, amt, ptype, pid, date, cur, meta, t, cashBase, allocations));
         (ptype === "other" ? d.accounting.post : d.accounting.postValued)({
           date: p.date,
@@ -16420,7 +16439,8 @@
           try {
             this.validateForm(e.target);
             const fd = new FormData(e.target), o = Object.fromEntries(fd);
-            const submitted = runSubmission(() => d.submit(o, fd));
+            const fields = type === "receipt" || type === "payment" ? { ...o, confirmVoucher: /* @__PURE__ */ __name((message) => window.confirm(message), "confirmVoucher") } : o;
+            const submitted = runSubmission(() => d.submit(fields, fd));
             if (submitted) await submitted;
             UI5.closeModal(true);
             toast(d.success || "تم الحفظ بنجاح");

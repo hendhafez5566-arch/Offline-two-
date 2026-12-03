@@ -310,6 +310,7 @@ interface BusinessSettlement {
     rate: number;
 }
 interface BusinessVoucherFields {
+    confirmVoucher?: (message: string) => boolean;
     amount?: BusinessNumber;
     partyType?: string;
     partyId?: string;
