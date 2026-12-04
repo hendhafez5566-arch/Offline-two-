@@ -27,38 +27,40 @@ async def main():
       DB.data.users=[u];Auth.user=u;Auth.enter();document.documentElement.classList.add('native-android');
       UmrahCore_DB.load();
     }""")
-    # Section navigation groups must respond to actual pointer/click events.
-    await page.evaluate("UI.openWorkspace('umrah');UI.setSidebarOpen(false)")
-    await page.wait_for_timeout(80)
+    # Exercise the original sidebar groups using actual mobile clicks.
+    async def open_sidebar():
+      await page.evaluate("UI.setSidebarOpen(true)")
+      await page.locator('#sidebar.open').wait_for()
+
+    await page.evaluate("UI.openWorkspace('umrah')")
     tourism_routes=[]
     for target in ['umrah-programs','umrah-bookings','umrah-travelers','services']:
-      direct=page.locator(f'#pages .section-navigation > button[data-workspace-page="{target}"]')
-      await direct.click()
+      if target=='services':
+        await page.evaluate("UI.openWorkspace('tourism')")
+      await open_sidebar()
+      button=page.locator(f'#nav button[data-workspace-page="{target}"]')
+      group=button.locator('xpath=ancestor::details').first
+      if await group.count() and not await group.evaluate("e=>e.open"):
+        await group.locator('summary').click()
+      await button.click()
       tourism_routes.append(await page.evaluate("UI.current"))
     checks['tourismTabsNavigate']=tourism_routes==['umrah-programs','umrah-bookings','umrah-travelers','services']
     await page.evaluate("UI.openWorkspace('finance')")
-    groups=page.locator('#pages details.section-nav-group')
+    groups=page.locator('#nav details.workspace-nav-section')
     n=await groups.count()
     checks['financeGroups']=n>=4
     opened=0; navigated=0
     for i in range(n):
-      g=groups.nth(i); summary=g.locator('summary')
-      await page.evaluate("document.querySelectorAll('details.section-nav-group').forEach(d=>d.open=false)")
-      await page.wait_for_timeout(300)
-      if not await g.evaluate("e=>e.open"):
-        await summary.click()
-      if await g.evaluate("e=>e.open"): opened+=1
-      btn=g.locator('button[data-workspace-page]').first
-      if await btn.count():
-        target=await btn.get_attribute('data-workspace-page')
-        await btn.click()
-        try:
-          await page.wait_for_function("target => UI.current === target", arg=target, timeout=1000)
-        except Exception:
-          pass
-        current=await page.evaluate("UI.current")
-        if current==target:navigated+=1
-        await page.evaluate("UI.setSidebarOpen(false)")
+      await open_sidebar()
+      group=groups.nth(i)
+      if not await group.evaluate("e=>e.open"):
+        await group.locator('summary').click()
+      if await group.evaluate("e=>e.open"): opened+=1
+      button=group.locator('button[data-workspace-page]').first
+      target=await button.get_attribute('data-workspace-page')
+      await button.click()
+      await page.wait_for_function("target => UI.current === target", arg=target, timeout=3000)
+      navigated+=1
     checks['allGroupsOpen']=opened==n
     checks['allGroupsNavigate']=n>0 and navigated==n
 
