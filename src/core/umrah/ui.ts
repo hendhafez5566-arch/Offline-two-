@@ -31,7 +31,7 @@ const UmrahCore_UI = {
     _documentsExpanded: false, _programsExpanded: false,
     expandPrograms() { this._programsExpanded = true; this.render(); return true; },
     expandDocuments() { this._documentsExpanded = true; this.render(); return true; },
-    head(title, sub = '', actions = '') { return UI.pageHeader(title, sub, actions); }
+    head(title, sub = '', actions = '') { return `<div class="section-head"><div><h2>${UmrahCore_esc(title)}</h2></div><div class="quick-actions">${actions}</div></div>`; }
 };
 __set_UmrahCore_UI(UmrahCore_UI);
 const UmrahCore_State = { hotelProgram: '', flightProgram: '', flightSegment: '', busProgram: '', busSegment: '', hajjProgram: '', controlProgram: '', tripProgram: '', contractKind: 'all', contractView: 'overview', listMode: { programs: 'active', bookings: 'active', travelers: 'active', visas: 'active' } };

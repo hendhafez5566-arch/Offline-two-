@@ -82,14 +82,6 @@ const HiddenCorePages = new Set([
  'umrah-control','umrah-settings','umrah-documents',
  'umrah-program-workspace','umrah-booking-resume'
 ]);
-// Keep metadata for legacy routes even when the daily navigation omits them.
-const DailyWorkspaceLayout = [
- { id:'sales', name:'العملاء والمبيعات', sources:['sales'] },
- { id:'umrah', name:'السياحة والعمرة', sources:['umrah','tourism'] },
- { id:'finance', name:'الحسابات والتقارير', sources:['finance','procurement'] },
- { id:'admin', name:'الإدارة والإعدادات', sources:['admin'] }
-];
-
 const PageTheme:Record<string,string[]>={};
 for(const p of [...Nav.flatMap(g=>g[1]),...Object.values(SuiteWorkspaceNav).flat()].map(x=>x[0]))PageTheme[p]=['#087f82','#e8f4f4'];
 const PageGroup={};for(const[g,items]of Nav)for(const i of items)PageGroup[i[0]]=g;
@@ -143,4 +135,4 @@ const SearchSelect={
  enhanceDocument(root=document){if(!root?.querySelectorAll)return;const doc=root.ownerDocument||globalThis.document||root;this.styles(doc);this.bindDocument(doc);NumericUX.enhanceDocument(root);root.querySelectorAll('select').forEach(s=>s.dataset.searchSelectReady==='1'?this.sync(s):this.enhance(s))}
 };
 __set_SearchSelect(SearchSelect);
-export { DailyWorkspaceLayout, Nav, NumericUX, PageGroup, PageTheme, RecentEntities, SearchSelect, SuiteWorkspaceNav, HiddenCorePages, adminNav };
+export { Nav, NumericUX, PageGroup, PageTheme, RecentEntities, SearchSelect, SuiteWorkspaceNav, HiddenCorePages, adminNav };

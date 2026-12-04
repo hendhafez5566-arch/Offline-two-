@@ -825,6 +825,7 @@ interface TransferRecord {
     voidReason?: string;
 }
 interface TransferFields {
+    confirmTransfer?: (message: string) => boolean;
     from?: string;
     to?: string;
     amount?: BusinessNumber;

@@ -16,7 +16,7 @@
     "scripts/business-workflow-check.mjs": "5f5f3fe80f16df80599d8392b8f866bd33ee4775462a9889ad631f6a4b6bb888",
     "scripts/cancel-integrity-smoke.mjs": "a41ebb7d51fccdcc2daca5253905bd70dbfb89f7b180e7dbf8db9dca34de6bd0",
     "scripts/central-vendor-customer-smoke.mjs": "a5a69431dafa2dbed920f7cc4678d1c7f28d75f506a9f4f441d3bf4ac32581c4",
-    "scripts/clean-ui-smoke.mjs": "8fe479a7e089ad143c78f271dbae71baaa4828f31e9b144e1b942f88bfda2b16",
+    "scripts/clean-ui-smoke.mjs": "d2e429abe4f78d284b412e607e072da7610706d16980eaa6edda04c0a012c511",
     "scripts/commercial-smoke.mjs": "b10c26c848663bcb19872b84d4ab0196642b1ca02cd1306f437aa6e00b8b5da4",
     "scripts/concurrency-smoke.mjs": "4466c7bac93cec57385fdad47b388dc8b73435c0a1b7a6366daa541b21e1b4ca",
     "scripts/contracts-inventory-smoke.mjs": "45ed871f750919d0c37d59fc2fcf0e54939a0d43a7703952e4f574395a71dfbc",

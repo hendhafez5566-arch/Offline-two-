@@ -17,9 +17,16 @@ const TransferWorkflows = {
                 throw new Error('قيمة التحويل المستلمة غير صحيحة');
             if(from.currency===to.currency&&explicitReceived&&Math.abs(suppliedReceived-amt)>0.01)
                 throw new Error('لا يمكن اختلاف المبلغ المستلم عند التحويل بين خزنتين بنفس العملة');
-            d.accounting.validateTreasury(from.id, amt, date);
             const received=from.currency===to.currency?amt:d.money.round(explicitReceived?suppliedReceived:d.money.convert(amt,from.currency,to.currency,date),to.currency);
             if(!(received>0))throw new Error('المبلغ المستلم لا يمكن أن يكون صفرًا');
+            if (o.confirmTransfer) {
+                const similar=d.repository.transfers.find(item=>BusinessValues.live(item)&&item.date===date&&
+                    item.from===from.id&&item.to===to.id&&item.amount===amt&&item.received===received);
+                if(similar&&!o.confirmTransfer(`يوجد تحويل مشابه برقم ${similar.no}. هل هذا تحويل مستقل عن التحويل السابق؟`)){
+                    throw new Error('تم إيقاف الحفظ. راجع التحويل السابق.');
+                }
+            }
+            d.accounting.validateTreasury(from.id, amt, date);
             const tr = {
                 id: d.clock.id(), no: d.clock.next('transfer', date), date, from: from.id, to: to.id, amount: amt, sourceCurrency: from.currency, received, targetCurrency: to.currency, note: o.note || '', status: 'posted'
             }, lines: BusinessJournalLine[] = [{

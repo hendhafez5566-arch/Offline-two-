@@ -436,6 +436,20 @@ for(const kind of ['customer','supplier'])run('cash '+kind+' duplicate and exces
  return {duplicatePrompt:true,excessPrompt:true};
 });
 
+run('repeated internal transfer requires confirmation without changing the ledger',()=>{
+ const from=createTreasury(),to=Transactions.createTreasury({name:'Transfer destination',type:'cash',currency:'EGP',opening:0,date,silent:true});
+ const fields={from:from.id,to:to.id,amount:10000,date};
+ const first=Transactions.transfer(fields), count=DB.data.journals.length;
+ let prompt='';
+ try {Transactions.transfer({...fields,confirmTransfer:msg=>{prompt=msg;return false}})} catch(error){assert(/إيقاف الحفظ/.test(error.message),'expected duplicate decline')}
+ assert(prompt.includes(first.no),'duplicate identifies the original transfer');
+ assert(DB.data.transfers.length===1&&DB.data.journals.length===count,'declined transfer has no accounting effect');
+ within(Accounting.treasuryBalance(to.id),10000,'destination not credited twice');
+ const second=Transactions.transfer({...fields,confirmTransfer:()=>true});
+ assert(second.id!==first.id,'confirmed separate transfer recorded');
+ return {original:first.no,second:second.no};
+});
+
 const failed=results.filter(x=>x.status==='FAIL');
 console.log(JSON.stringify({total:results.length,passed:results.length-failed.length,failed:failed.length,results},null,2));
 if(failed.length)process.exit(1);

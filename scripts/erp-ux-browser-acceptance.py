@@ -18,21 +18,22 @@ async def main():
             result=await page.evaluate('''async()=>{
                 const check=(v,m)=>{if(!v)throw Error(m)}, routes=[];
                 for(const ws of UI.workspaces()){
-                    UI.openWorkspace(ws.id);check(document.querySelectorAll('#nav .main-section-nav>.nav-btn').length===UI.workspaces().length+1,'sidebar sections');
+                    UI.openWorkspace(ws.id);check(!!document.querySelector('#nav [data-main-home]'),'classic sidebar home');
                     for(const route of ws.pages){if(!Auth.can(route))continue;UI.openPage(route);check(UI.current===route,'route denied: '+route);check(!!document.querySelector('#pages .page'),'missing '+route);routes.push(route)}
                 }
-                check(UI.workspaces().length===4,'simplified workspace count');
+                check(!!document.querySelector('#globalUpBtn'),'classic top bar');
                 check(UI.workspaceForPage('customers').id==='sales'&&UI.workspaceForPage('agents').id==='sales','customers and agents retained');
-                check(!UI.workspaces().some(w=>w.id==='control'),'duplicated dashboard hidden');
+                check(UI.workspaceForPage('reports').id==='control','classic reports workspace');
                 const navigation = UI.workspaces().flatMap(w=>w.pages);
                 for (const route of ['crm','umrah-seasons','umrah-costing','umrah-booking-new','umrah-visas','umrah-transport','umrah-control']) {
                     check(!navigation.includes(route),'operational route visible: '+route);
                 }
-                for (const route of ['assets','loans','budgets','cheques','suppliers','purchaseorders','umrah-contracts','umrah-procurement']) {
+                for (const route of ['assets','loans','budgets','cheques']) {
                     check(UI.workspaceForPage(route).id==='finance','finance route ownership: '+route);
                 }
-                UI.openWorkspace('tourism');
-                check(UI.current==='umrah-programs'&&UI.workspaceId==='umrah','legacy workspace opens merged section');
+                check(UI.workspaceForPage('suppliers').id==='procurement'&&UI.workspaceForPage('umrah-contracts').id==='procurement','classic purchasing and shared contracts');
+                check(UI.workspaceForPage('activity').id==='admin','manager activity in admin');
+                UI.openPage('umrah-programs');
                 document.querySelector('#pages [data-umrah-form-call="program"]:not([data-umrah-form-id])').click();
                 check(!!document.querySelector('#modalBody [name="name"]'),'program form opens directly');
                 check(!document.querySelector('#modalBody details.form-section').open,'optional program fields folded');

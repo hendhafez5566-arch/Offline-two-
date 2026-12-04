@@ -651,7 +651,7 @@
   var accountTypeLabel = /* @__PURE__ */ __name((t) => ({ asset: "أصول", liability: "خصوم", equity: "حقوق ملكية", revenue: "إيرادات", expense: "مصروفات", group: "مجموعة" })[t] || t, "accountTypeLabel");
   var natureLabel = /* @__PURE__ */ __name((n) => ({ debit: "مدين", credit: "دائن" })[n] || n, "natureLabel");
   var expenseModeLabel = /* @__PURE__ */ __name((m) => ({ paid: "مدفوع الآن", accrued: "مستحق", prepaid: "مصروف مقدم" })[m] || m, "expenseModeLabel");
-  var APP = { name: "Elhafez", product: "نظام السياحة والحج والعمرة", descriptionAr: "نظام إدارة شركات السياحة والحج والعمرة", manufacturer: "Elhafez Technology", tagline: "حلول البرمجيات والذكاء الاصطناعي", version: "32.5.73", offlineEdition: true, schema: "erp-professional-suite-v32.2-commercial-offline", storage: "erp_professional_suite_v32_2_commercial_offline", session: "erp_suite_v32_2_commercial_offline_user", filesDb: "erp_professional_suite_v32_2_commercial_offline_files", dataDb: "erp_professional_suite_v32_2_commercial_offline_data", tenantStorage: "erp_suite_v32_2_commercial_offline_tenant", legacyStorage: "", legacyFilesDb: "" };
+  var APP = { name: "Elhafez", product: "نظام السياحة والحج والعمرة", descriptionAr: "نظام إدارة شركات السياحة والحج والعمرة", manufacturer: "Elhafez Technology", tagline: "حلول البرمجيات والذكاء الاصطناعي", version: "32.5.74", offlineEdition: true, schema: "erp-professional-suite-v32.2-commercial-offline", storage: "erp_professional_suite_v32_2_commercial_offline", session: "erp_suite_v32_2_commercial_offline_user", filesDb: "erp_professional_suite_v32_2_commercial_offline_files", dataDb: "erp_professional_suite_v32_2_commercial_offline_data", tenantStorage: "erp_suite_v32_2_commercial_offline_tenant", legacyStorage: "", legacyFilesDb: "" };
   if (document.querySelector?.('meta[name="erp-accounting-mode"][content="connected"]')) {
     APP.offlineEdition = false;
     APP.storage += "_connected";
@@ -2558,9 +2558,15 @@
           throw new Error("قيمة التحويل المستلمة غير صحيحة");
         if (from.currency === to.currency && explicitReceived && Math.abs(suppliedReceived - amt) > 0.01)
           throw new Error("لا يمكن اختلاف المبلغ المستلم عند التحويل بين خزنتين بنفس العملة");
-        d.accounting.validateTreasury(from.id, amt, date);
         const received = from.currency === to.currency ? amt : d.money.round(explicitReceived ? suppliedReceived : d.money.convert(amt, from.currency, to.currency, date), to.currency);
         if (!(received > 0)) throw new Error("المبلغ المستلم لا يمكن أن يكون صفرًا");
+        if (o.confirmTransfer) {
+          const similar = d.repository.transfers.find((item) => BusinessValues.live(item) && item.date === date && item.from === from.id && item.to === to.id && item.amount === amt && item.received === received);
+          if (similar && !o.confirmTransfer(`يوجد تحويل مشابه برقم ${similar.no}. هل هذا تحويل مستقل عن التحويل السابق؟`)) {
+            throw new Error("تم إيقاف الحفظ. راجع التحويل السابق.");
+          }
+        }
+        d.accounting.validateTreasury(from.id, amt, date);
         const tr = {
           id: d.clock.id(),
           no: d.clock.next("transfer", date),
@@ -3821,14 +3827,14 @@
   var Seed = {
     meta: { version: APP.version, schema: APP.schema, createdAt: now(), updatedAt: now(), lastBackupAt: "", migratedFrom: "", serviceTypesInitialized: true, release: "v32.2 • Hajj & Umrah Autofill + Editable Contracts", setupComplete: false, fix20Applied: true, fix20Build: "2026-08-19", v20NineFixes: true, v21SmartContracts: true, v22UmrahRootSections: true },
     company: { name: "اسم الشركة", taxNo: "", commercialNo: "", phone: "", whatsapp: "", email: "", website: "", address: "", logo: "", country: "EG", city: "", companyId: "" },
-    settings: { baseCurrency: "EGP", preventNegativeTreasury: true, passwordMin: 8, printAmountWords: true, printSignatures: true, printFooter: "مع تحيات شركتكم", appearance: "light", accentColor: "#087f82", animations: true, fontScale: 1, fontFamily: "default", activityRetentionDays: 90, activityViewDays: 30, expenseCategories: ["إيجار ومقر", "تسويق وإعلان", "تشغيل برامج", "اتصالات وإنترنت", "رواتب وأجور", "نقل وانتقالات", "رسوم حكومية", "صيانة", "ضيافة", "مصروفات بنكية", "أخرى"], prefixes: deep(PrefixDefaults), fiscalYearStartMonth: 1, approvalPayments: true, allowSelfApproval: false, printPaper: "A4", printOrientation: "portrait", signatureLabels: ["المحاسب", "المراجع", "الاعتماد"], loginTagline: "السياحة • العمرة • المحاسبة • العملاء والمندوبون", loginHeadline: "إدارة شركة السياحة بالكامل من منصة واحدة.", loginDescription: "الحجوزات والخدمات والعمرة والعملاء والمندوبون والموردون والحسابات تعمل في دورة تشغيلية ومالية موحّدة.", loginButton: "دخول إلى النظام", sidebarSubtitle: "نظام المحاسبة والعمرة والسياحة", sidebarEdition: "من تطوير Elhafez Technology", productName: "Elhafez", productEdition: "نظام المحاسبة والعمرة والسياحة", sidebarMode: "fixed", whatsappCountryCode: "20", workspaces: [
-      { id: "umrah", name: "العمرة", description: "البرامج والحجوزات والمسافرون والتكاليف وجاهزية الأفواج.", icon: "programs", color: "#315f85", active: true, pages: ["umrah-dashboard", "umrah-program-new", "umrah-booking-new", "umrah-seasons", "umrah-programs", "umrah-costing", "umrah-bookings", "umrah-travelers", "umrah-visas", "umrah-hotels", "umrah-flights", "umrah-transport", "umrah-trip-ready", "umrah-control", "umrah-documents", "umrah-settings"] },
-      { id: "sales", name: "العملاء والمندوبون", description: "العملاء والمندوبون والعمولات وكشوف الحساب وعروض الأسعار المبسطة.", icon: "customers", color: "#08785b", active: true, pages: ["customers", "agents", "quotations"] },
-      { id: "tourism", name: "السياحة والخدمات", description: "تشغيل خدمات التأشيرات والطيران والفنادق والنقل والرحلات.", icon: "services", color: "#2c78c7", active: true, pages: ["services"] },
-      { id: "procurement", name: "المشتريات والمخزون", description: "التعاقدات والسعات المشتركة والموردون وأوامر الشراء والالتزامات.", icon: "suppliers", color: "#b75b2a", active: true, pages: ["umrah-contracts", "umrah-procurement", "suppliers", "purchaseorders"] },
-      { id: "finance", name: "المحاسبة والتقارير", description: "الفواتير والتحصيل والسداد والقيود وكشوف الحساب والتقارير المالية.", icon: "accounts", color: "#176b57", active: true, pages: ["invoices", "receipts", "payments", "expenses", "settlements", "accruals", "treasury", "journal", "accounts", "trial", "costcenters", "currencies", "taxes", "periods", "reports", "approvals", "audit"] },
-      { id: "control", name: "الإدارة والرقابة", description: "وحدات رقابية تاريخية؛ عرضها مدمج الآن ضمن الرئيسية والمحاسبة.", icon: "reports", color: "#355c8a", active: false, pages: ["workcenter", "owner", "reports", "approvals", "audit", "activity"] },
-      { id: "admin", name: "إدارة النظام", description: "المستخدمون والصلاحيات والنسخ الاحتياطي والمستندات والإعدادات.", icon: "settings", color: "#52647a", active: true, pages: ["backup-center", "period-archiving", "market-readiness", "quick-guide", "users", "documents", "sessions", "dataexchange", "support", "activity", "settings"] }
+    settings: { baseCurrency: "EGP", preventNegativeTreasury: true, passwordMin: 8, printAmountWords: true, printSignatures: true, printFooter: "مع تحيات شركتكم", appearance: "light", accentColor: "#c9972f", animations: true, fontScale: 1, fontFamily: "default", activityRetentionDays: 90, activityViewDays: 30, expenseCategories: ["إيجار ومقر", "تسويق وإعلان", "تشغيل برامج", "اتصالات وإنترنت", "رواتب وأجور", "نقل وانتقالات", "رسوم حكومية", "صيانة", "ضيافة", "مصروفات بنكية", "أخرى"], prefixes: deep(PrefixDefaults), fiscalYearStartMonth: 1, approvalPayments: true, allowSelfApproval: false, printPaper: "A4", printOrientation: "portrait", signatureLabels: ["المحاسب", "المراجع", "الاعتماد"], loginTagline: "السياحة • المحاسبة • العملاء • الحج والعمرة", loginHeadline: "إدارة شركة السياحة بالكامل من منصة واحدة.", loginDescription: "الحجوزات والخدمات والحج والعمرة والعملاء والموردون والحسابات والتقارير تعمل في دورة تشغيلية ومالية موحّدة.", loginButton: "دخول إلى النظام", sidebarSubtitle: "نظام السياحة والحج والعمرة", sidebarEdition: "من تطوير Elhafez Technology", productName: "Elhafez", productEdition: "نظام السياحة والحج والعمرة", sidebarMode: "fixed", whatsappCountryCode: "20", workspaces: [
+      { id: "umrah", name: "الحج والعمرة", description: "تشغيل الحج والعمرة من البرنامج والحجز حتى التعاقدات والجاهزية والإدارة.", icon: "programs", color: "#315f85", active: true, pages: ["umrah-dashboard", "umrah-program-new", "umrah-booking-new", "umrah-booking-resume", "umrah-seasons", "umrah-programs", "umrah-program-workspace", "umrah-costing", "umrah-bookings", "umrah-travelers", "umrah-contracts", "umrah-procurement", "umrah-visas", "umrah-hotels", "umrah-flights", "umrah-transport", "umrah-hajj-services", "umrah-trip-ready", "umrah-control", "umrah-tripops", "umrah-incidents", "umrah-documents", "umrah-settings"] },
+      { id: "sales", name: "المبيعات والعملاء CRM", description: "العملاء المحتملون والعملاء والمندوبون وعروض الأسعار قبل الدورة المالية.", icon: "customers", color: "#08785b", active: true, pages: ["crm", "customers", "agents", "quotations"] },
+      { id: "tourism", name: "الخدمات السياحية", description: "تشغيل خدمات التأشيرات والطيران والفنادق والنقل والرحلات.", icon: "services", color: "#2c78c7", active: true, pages: ["services"] },
+      { id: "procurement", name: "المشتريات والموردون", description: "الموردون وأوامر الشراء والالتزامات التشغيلية قبل فاتورة المورد.", icon: "suppliers", color: "#b75b2a", active: true, pages: ["suppliers", "purchaseorders"] },
+      { id: "finance", name: "المحاسبة والمالية", description: "الفواتير والتحصيل والسداد والخزن والقيود والحسابات والعملات والفترات المالية.", icon: "accounts", color: "#176b57", active: true, pages: ["invoices", "receipts", "payments", "expenses", "settlements", "accruals", "assets", "loans", "budgets", "cheques", "treasury", "journal", "accounts", "trial", "costcenters", "currencies", "taxes", "periods"] },
+      { id: "control", name: "التقارير والرقابة", description: "لوحة الإدارة والتقارير والاعتمادات والرقابة وسجل النشاط.", icon: "reports", color: "#355c8a", active: true, pages: ["workcenter", "owner", "reports", "approvals", "audit", "activity"] },
+      { id: "admin", name: "الإدارة والإعدادات", description: "المستخدمون والفروع والمستندات والجلسات والدعم وإعدادات الشركة.", icon: "settings", color: "#52647a", active: true, pages: ["market-readiness", "quick-guide", "users", "branches", "documents", "sessions", "dataexchange", "support", "settings"] }
     ] },
     license: { mode: "offline", status: "active", edition: "professional", expiresAt: "", clientName: "", maxUsers: 20, companyId: "OFFLINE-LOCAL", activationKey: "", modules: ["accounting", "tourism", "umrah", "crm", "branches", "reports", "whatsapp", "imports"], maxBranches: 5, source: "local-offline" },
     branches: [],
@@ -3871,7 +3877,7 @@
       { id: "5600", name: "فروق جرد نقدية مدينة", type: "expense", nature: "debit", parentId: "5000", posting: true, system: true, active: true }
     ],
     taxCodes: [{ id: "TAX0", name: "بدون ضريبة", rate: 0, type: "both", active: true, inputAccount: "1310", outputAccount: "2300" }, { id: "VAT14", name: "ضريبة قيمة مضافة 14%", rate: 14, type: "both", active: true, inputAccount: "1310", outputAccount: "2300" }],
-    costCenters: [{ id: "CC-UMRAH", no: "CC0001", name: "برامج العمرة", description: "إيرادات وتكاليف برامج العمرة", active: true, system: true }, { id: "CC-TOUR", no: "CC0002", name: "السياحة والخدمات", description: "الطيران والفنادق والنقل والتأشيرات", active: true, system: true }],
+    costCenters: [{ id: "CC-UMRAH", no: "CC0001", name: "برامج العمرة", description: "إيرادات وتكاليف برامج العمرة", active: true, system: true }, { id: "CC-TOUR", no: "CC0002", name: "الخدمات السياحية", description: "الطيران والفنادق والنقل والتأشيرات", active: true, system: true }],
     treasuries: [],
     customers: [],
     suppliers: [],
@@ -12389,12 +12395,6 @@
     "umrah-program-workspace",
     "umrah-booking-resume"
   ]);
-  var DailyWorkspaceLayout = [
-    { id: "sales", name: "العملاء والمبيعات", sources: ["sales"] },
-    { id: "umrah", name: "السياحة والعمرة", sources: ["umrah", "tourism"] },
-    { id: "finance", name: "الحسابات والتقارير", sources: ["finance", "procurement"] },
-    { id: "admin", name: "الإدارة والإعدادات", sources: ["admin"] }
-  ];
   var PageTheme = {};
   for (const p of [...Nav.flatMap((g) => g[1]), ...Object.values(SuiteWorkspaceNav).flat()].map((x) => x[0])) PageTheme[p] = ["#087f82", "#e8f4f4"];
   var PageGroup = {};
@@ -14979,7 +14979,7 @@
       const ready = !!Store.data(), d = Store.data() || { company: ServerStore.company || {}, settings: {}, branches: [], license: ServerStore.license || {} }, c = d.company || {}, s = d.settings || {}, u = AccessControl.currentUser(), productName = !s.productName || ["ERP Professional Suite", "Elhafez Travel ERP"].includes(s.productName) ? APP.name : s.productName, productEdition = !s.productEdition || ["White Label", "Tourism Suite", "Tourism & Umrah ERP"].includes(s.productEdition) ? APP.product : s.productEdition, sidebarSubtitle = !s.sidebarSubtitle || ["ERP • Accounting • CRM", "Tourism • Accounting • CRM", "Tourism & Umrah ERP"].includes(s.sidebarSubtitle) ? APP.product : s.sidebarSubtitle, sidebarEdition = !s.sidebarEdition || ["PROFESSIONAL EDITION", "ELHAFEZ TRAVEL ERP", "Powered by Elhafez"].includes(s.sidebarEdition) ? "من تطوير Elhafez Technology" : s.sidebarEdition, branchSig = (d.branches || []).map((b) => `${b.id}:${b.name}:${b.active !== false}`).join(","), currentBranch = ready ? BranchScope2.currentId() : "", key = [c.name, c.logo, s.accentColor, s.fontScale, s.fontFamily, s.appearance, s.animations, s.sidebarMode, productName, productEdition, s.loginTagline, s.loginHeadline, s.loginDescription, s.loginButton, sidebarSubtitle, sidebarEdition, u?.id, u?.name, u?.role, u?.branchId, (u?.allowedBranchIds || []).join(","), d.license?.status, d.license?.mode, d.license?.edition, d.license?.expiresAt, currentBranch, branchSig].join("|");
       if (!force && this._brandKey === key) return;
       this._brandKey = key;
-      UIDocument.documentElement.style.setProperty("--brand", s.accentColor || "#087f82");
+      UIDocument.documentElement.style.setProperty("--brand", s.accentColor || "#c9972f");
       UIDocument.documentElement.style.setProperty("--font-scale", String(s.fontScale || 1));
       const font = ensureSystemFontAsset(s.fontFamily || "default");
       UIDocument.documentElement.style.setProperty("--system-font", font.stack);
@@ -15038,52 +15038,29 @@
   // src/ui/ui-workspace-nav.ts
   var UI_WorkspaceNav = {
     workspaces() {
-      const configured = Store.get("settings").workspaces || [];
-      const definitions = Seed.settings.workspaces;
-      const known = new Set(definitions.flatMap((w) => w.pages));
-      return DailyWorkspaceLayout.flatMap((section) => {
-        const primary = definitions.find((w) => w.id === section.id);
-        const pages = section.sources.flatMap((source) => {
-          const def = definitions.find((w) => w.id === source);
-          const saved = configured.find((w) => w.id === source);
-          if (saved?.active === false) return [];
-          return [...def.pages, ...(saved?.pages || []).filter((p) => !known.has(p))];
-        });
-        if (section.id === "finance" && configured.find((w) => w.id === "finance")?.active !== false) {
-          pages.push("cheques", "assets", "loans", "budgets");
-        }
-        const workspace = { ...primary, ...section, pages: [...new Set(pages)].filter((p) => !HiddenCorePages.has(p)) };
-        return this.workspaceModules(workspace).length ? [workspace] : [];
-      });
+      const saved = Store.get("settings").workspaces || [];
+      return saved.filter((w) => w.active !== false && w.id !== "vendor-owner").map((w) => {
+        const pages = (w.pages || []).filter((p) => p !== "vendorowner" && !HiddenCorePages.has(p) && p !== "activity" && p !== "umrah-contracts" && p !== "umrah-procurement");
+        if (w.id === "admin") pages.push("activity");
+        if (w.id === "procurement") pages.push("umrah-contracts", "umrah-procurement");
+        return { ...w, pages: [...new Set(pages)] };
+      }).filter((w) => this.workspaceModules(w).length > 0);
     },
     activeWorkspace() {
       return this.workspaces().find((w) => w.id === this.workspaceId) || null;
     },
     workspaceForPage(page) {
-      const workspaces = this.workspaces();
-      return workspaces.find((w) => w.pages.includes(page)) || workspaces.find((w) => w.sources.some((id) => Seed.settings.workspaces.find((def) => def.id === id)?.pages.includes(page))) || null;
+      return this.workspaces().find((w) => w.pages.includes(page)) || null;
     },
     workspaceModules(ws = this.activeWorkspace()) {
       if (!ws) return [];
-      const standard = Nav.flatMap((group) => group[1]);
-      const metadata = [...SuiteWorkspaceNav[ws.id] || [], ...standard];
-      const pages = new Set(ws.pages);
-      const modules = [];
-      for (const item of metadata) {
-        const [page] = item;
-        if (!pages.has(page) || page === "vendorowner" || !AccessControl.can(page)) continue;
-        pages.delete(page);
-        if (["umrah-contracts", "umrah-procurement", "purchaseorders"].includes(page)) {
-          modules.push([...item.slice(0, 4), "المشتريات والتعاقدات"]);
-        } else if (["assets", "loans", "budgets", "accruals"].includes(page)) {
-          modules.push([...item.slice(0, 4), "المحاسبة المتقدمة"]);
-        } else if (page === "suppliers") {
-          modules.push([...item.slice(0, 4), "الفواتير والمدفوعات"]);
-        } else {
-          modules.push(item);
-        }
-      }
-      return modules;
+      const metadata = [...SuiteWorkspaceNav[ws.id] || [], ...Nav.flatMap((group) => group[1])];
+      return ws.pages.map((p) => metadata.find((item) => item[0] === p)).filter((item) => item && AccessControl.can(item[0]));
+    },
+    pageHeader(title, _description = "", actions = "") {
+      const workspace = this.activeWorkspace(), group = workspace?.name || "النظام", meta = this.pageMeta();
+      const back = workspace && this.current !== "dashboard" ? `<button class="btn small ghost workspace-home-btn" data-ui-workspace="${esc(workspace.id)}">${icon("chevron", "sm")} أقسام ${esc(workspace.name)}</button>` : "";
+      return `<div class="page-hero"><div class="page-title-wrap"><div class="page-icon">${icon(meta[1], "lg")}</div><div class="page-head"><div class="breadcrumb">${esc(group)} / ${esc(title)}</div><h2>${esc(title)}</h2></div></div><div class="page-actions">${back}${actions}</div></div>`;
     },
     captureNavLocation() {
       return { type: "page", page: this.current || "dashboard", workspaceId: this.workspaceId || "", focusId: this.focusId || "" };
@@ -15134,13 +15111,21 @@
       return this.openPage(p);
     },
     openWorkspace(id, opts = {}) {
-      const sectionId = DailyWorkspaceLayout.find((section) => section.sources.includes(id))?.id || id;
-      const workspace = this.workspaces().find((w) => w.id === sectionId);
-      if (!workspace) return toast("القسم غير موجود أو موقوف", "error");
-      const modules = this.workspaceModules(workspace);
-      const preferred = { sales: "customers", umrah: "umrah-programs", finance: "invoices", admin: "settings" }[sectionId];
-      const landing = modules.find(([page]) => page === preferred) || modules[0];
-      return this.openPage(landing[0], "", opts);
+      const ws = this.workspaces().find((w) => w.id === id);
+      if (!ws) return toast("القسم غير موجود أو موقوف", "error");
+      const modules = this.workspaceModules(ws);
+      if (!modules.length) return toast("لا توجد وحدات متاحة لك داخل هذا القسم", "warning");
+      if (!opts.skipHistory && !this._navRestoring) this.pushNavLocation();
+      this.workspaceId = id;
+      this.current = id === "umrah" ? modules[0][0] : "dashboard";
+      this.focusId = "";
+      this.setSidebarOpen(false);
+      this.closeMenus();
+      this.renderNav();
+      UIDocument.getElementById("pageTitle").textContent = ws.name;
+      UIDocument.getElementById("pageSubtitle").textContent = ws.description || "مساحة عمل";
+      this.renderCurrent();
+      this.updateNavButtons();
     },
     backHome(opts = {}) {
       if (!opts.skipHistory && !this._navRestoring && !(this.current === "dashboard" && !this.workspaceId)) this.pushNavLocation();
@@ -15158,15 +15143,11 @@
       if (p === "customer-more") return [p, "customers", "المزيد", "ملف العميل الكامل والإجراءات"];
       return Nav.flatMap((x) => x[1]).find((x) => x[0] === p) || Object.values(SuiteWorkspaceNav).flat().find((x) => x[0] === p) || [p, "file", p, ""];
     },
-    pageHeader(title, description = "", actions = "") {
-      const ws = this.activeWorkspace();
-      return `<header class="page-hero"><div class="page-head"><div class="breadcrumb">${esc(ws?.name || "مساحة عملي")}</div><h2>${esc(title)}</h2>${description ? `<p class="page-description">${esc(description)}</p>` : ""}</div><div class="page-actions">${actions}</div></header>`;
-    },
     shortcutKey() {
       return `elhafez-shortcuts:${AccessControl.currentUser()?.id || "guest"}`;
     },
     shortcutAllowed(p) {
-      return !!p && p !== "dashboard" && !HiddenCorePages.has(p) && AccessControl.can(p) && !!this.workspaceForPage(p);
+      return !!p && p !== "dashboard" && !HiddenCorePages.has(p) && AccessControl.can(p) && (!!this.workspaceForPage(p) || Nav.flatMap((x) => x[1]).some((x) => x[0] === p) || Object.values(SuiteWorkspaceNav).flat().some((x) => x[0] === p));
     },
     shortcuts() {
       let a = [];
@@ -15215,21 +15196,38 @@
       b.setAttribute("aria-label", b.title);
     },
     workspaceNavItems(mods) {
-      const groups = [];
-      for (const item of mods.filter((m) => m[0] !== "umrah-dashboard")) {
-        const name = item[4] || "العمل اليومي";
-        let group = groups.find((g) => g.name === name);
-        if (!group) {
-          group = { name, items: [] };
-          groups.push(group);
+      const button = /* @__PURE__ */ __name((i) => `<button type="button" class="nav-btn ${this.navModuleActive(i[0]) ? "active" : ""}" data-workspace-page="${i[0]}"><span class="nav-ico">${icon(i[1])}</span><span class="nav-copy"><b>${i[2]}</b></span>${this.navBadge(i[0]) ? `<span class="nav-badge">${this.navBadge(i[0])}</span>` : ""}</button>`, "button");
+      if (this.activeWorkspace()?.id === "umrah") {
+        const groups2 = [];
+        for (const item of mods) {
+          const name = item[4] || "أخرى";
+          let g = groups2.find((x) => x.name === name);
+          if (!g) {
+            g = { name, items: [] };
+            groups2.push(g);
+          }
+          g.items.push(item);
         }
-        group.items.push(item);
+        return `<div class="umrah-workspace-nav workspace-accordion">${groups2.map((g, index) => {
+          const active2 = g.items.some((i) => this.navModuleActive(i[0]));
+          return `<details class="umrah-nav-group" data-sidebar-accordion="1" ${active2 || this.current === "dashboard" && index === 0 ? "open" : ""} ontoggle="UI.workspaceAccordionToggle(this)"><summary class="umrah-nav-group-title"><span>${esc(g.name)}</span><i class="workspace-nav-chevron" aria-hidden="true"></i></summary><div class="umrah-nav-group-body">${g.items.map(button).join("")}</div></details>`;
+        }).join("")}</div>`;
       }
-      return `<nav class="section-navigation" aria-label="وظائف القسم">${groups.map((g) => g.items.length === 1 ? `<button type="button" class="section-tab ${this.navModuleActive(g.items[0][0]) ? "active" : ""}" data-workspace-page="${g.items[0][0]}">${esc(g.items[0][2])}</button>` : `<details class="section-nav-group ${g.items.some((i) => this.navModuleActive(i[0])) ? "active" : ""}"><summary>${esc(g.name)}</summary><div class="section-nav-menu">${g.items.map((i) => `<button type="button" class="nav-btn ${this.navModuleActive(i[0]) ? "active" : ""}" data-workspace-page="${i[0]}">${esc(i[2])}</button>`).join("")}</div></details>`).join("")}</nav>`;
-    },
-    sectionNavigation() {
-      const ws = this.activeWorkspace();
-      return ws ? this.workspaceNavItems(this.workspaceModules(ws)) : "";
+      if (!mods.some((i) => i[4])) return mods.map(button).join("");
+      const groups = [];
+      for (const item of mods) {
+        const name = item[4] || "أخرى";
+        let g = groups.find((x) => x.name === name);
+        if (!g) {
+          g = { name, items: [] };
+          groups.push(g);
+        }
+        g.items.push(item);
+      }
+      return `<div class="workspace-nav-groups workspace-accordion">${groups.map((g, index) => {
+        const active2 = g.items.some((i) => this.navModuleActive(i[0]));
+        return `<details class="workspace-nav-section" data-sidebar-accordion="1" ${active2 || (!this.current || this.current === "dashboard") && index === 0 ? "open" : ""} ontoggle="UI.workspaceAccordionToggle(this)"><summary><span>${esc(g.name)}</span><i class="workspace-nav-chevron" aria-hidden="true"></i></summary><div class="workspace-nav-section-body">${g.items.map(button).join("")}</div></details>`;
+      }).join("")}</div>`;
     },
     workspaceAccordionToggle(el) {
       if (!el?.open) return;
@@ -15238,12 +15236,28 @@
       for (const other of group.children) if (other !== el && other instanceof HTMLDetailsElement && other.open) other.open = false;
     },
     renderNav() {
-      const ws = this.activeWorkspace(), home = `<button type="button" class="nav-btn ${!ws ? "active" : ""}" data-main-home="1" data-ui-back-home="1"><span class="nav-ico">${icon("dashboard")}</span><span class="nav-copy"><b>الرئيسية</b></span></button>`;
-      const sections = this.workspaces().map((w) => `<button type="button" class="nav-btn ${ws?.id === w.id ? "active" : ""}" data-workspace-home="${esc(w.id)}" data-ui-workspace="${esc(w.id)}"><span class="nav-ico">${icon(w.icon || "file")}</span><span class="nav-copy"><b>${esc(w.name)}</b></span></button>`).join("");
-      UIDocument.getElementById("nav").innerHTML = `<nav class="main-section-nav" aria-label="الأقسام الرئيسية">${home}${sections}</nav><div class="mobile-side-tools"><button class="btn small ghost" data-ui-mobile-search="1">بحث</button><button class="btn small danger" data-auth-logout="1">خروج</button></div>`;
+      const mobile = `<div class="mobile-side-tools"><button class="btn small ghost" data-ui-mobile-search="1">${icon("search", "sm")} بحث</button><button class="btn small ghost" data-form-open="changePassword">${icon("lock", "sm")} كلمة المرور</button><button class="btn small danger" data-auth-logout="1">${icon("logout", "sm")} خروج</button></div>`, ws = this.activeWorkspace(), home = `<div class="nav-group"><button data-main-home="1" class="nav-btn ${!ws && this.current === "dashboard" ? "active" : ""}" data-ui-back-home="1"><span class="nav-ico">${icon("dashboard")}</span><span class="nav-copy"><b>الصفحة الرئيسية</b><small>مساحات العمل</small></span></button></div>`;
+      let body = home + this.shortcutNav();
+      if (ws) {
+        const mods = this.workspaceModules(ws);
+        body += `<div class="nav-group"><div class="nav-title">${esc(ws.name)}</div>${ws.id === "umrah" ? "" : `<button data-workspace-home="${esc(ws.id)}" class="nav-btn ${this.current === "dashboard" ? "active" : ""}" data-ui-workspace="${esc(ws.id)}"><span class="nav-ico">${icon(ws.icon || "file")}</span><span class="nav-copy"><b>واجهة القسم</b></span></button>`}${this.workspaceNavItems(mods)}</div>`;
+      }
+      UIDocument.getElementById("nav").innerHTML = body + mobile;
     },
     refreshNavActive() {
-      this.renderNav();
+      const nav = UIDocument.getElementById("nav");
+      if (!nav) return;
+      const ws = this.activeWorkspace();
+      for (const b of nav.querySelectorAll(".nav-btn.active")) b.classList.remove("active");
+      const main = nav.querySelector('[data-main-home="1"]');
+      if (main && !ws && this.current === "dashboard") main.classList.add("active");
+      if (ws && this.current === "dashboard") nav.querySelector(`[data-workspace-home="${CSS.escape(ws.id)}"]`)?.classList.add("active");
+      if (this.current !== "dashboard") {
+        const b = nav.querySelector(`[data-workspace-page="${CSS.escape(this.current)}"]`);
+        b?.classList.add("active");
+        const group = b?.closest("details.workspace-nav-section,details.umrah-nav-group,details.shortcut-nav-details");
+        if (group) group.open = true;
+      }
     },
     navBadge(p) {
       if (p === "workcenter" && typeof WorkCenter !== "undefined") return WorkCenter.items().length || "";
@@ -15310,7 +15324,14 @@
       return this.restoreNavLocation(loc);
     },
     goUp() {
-      if (this.current !== "dashboard" || this.workspaceId) return this.backHome();
+      if (this.current !== "dashboard" && this.workspaceId) {
+        this.pushNavLocation();
+        return this.openWorkspace(this.workspaceId, { skipHistory: true });
+      }
+      if (this.current === "dashboard" && this.workspaceId) {
+        this.pushNavLocation();
+        return this.backHome({ skipHistory: true });
+      }
       return toast("أنت بالفعل في أعلى مستوى", "warning");
     }
   };
@@ -16024,7 +16045,7 @@
         this.applyBrand();
         UIDocument.body.classList.toggle("portal-home", this.current === "dashboard" && !this.activeWorkspace());
         const pages = UIDocument.getElementById("pages");
-        pages.innerHTML = `<section class="page active">${this.sectionNavigation()}${Pages[this.current] ? Pages[this.current]() : Pages.notFound()}</section>`;
+        pages.innerHTML = `<section class="page active">${Pages[this.current] ? Pages[this.current]() : Pages.notFound()}</section>`;
         this.enhanceResponsiveTables(pages);
         SearchSelect2.enhanceDocument(pages);
         this.enhanceKeyboardInputs(pages);
@@ -16439,7 +16460,8 @@
           try {
             this.validateForm(e.target);
             const fd = new FormData(e.target), o = Object.fromEntries(fd);
-            const fields = type === "receipt" || type === "payment" ? { ...o, confirmVoucher: /* @__PURE__ */ __name((message) => window.confirm(message), "confirmVoucher") } : o;
+            const confirmOperation = /* @__PURE__ */ __name((message) => window.confirm(message), "confirmOperation");
+            const fields = type === "receipt" || type === "payment" ? { ...o, confirmVoucher: confirmOperation } : type === "transfer" ? { ...o, confirmTransfer: confirmOperation } : o;
             const submitted = runSubmission(() => d.submit(fields, fd));
             if (submitted) await submitted;
             UI5.closeModal(true);
@@ -22659,7 +22681,7 @@
       return true;
     },
     head(title, sub = "", actions = "") {
-      return UI5.pageHeader(title, sub, actions);
+      return `<div class="section-head"><div><h2>${UmrahCore_esc(title)}</h2></div><div class="quick-actions">${actions}</div></div>`;
     }
   };
   __set_UmrahCore_UI(UmrahCore_UI2);
@@ -24108,36 +24130,21 @@
   var opsPageDeps = /* @__PURE__ */ __name(() => composeOperationsPageDeps(), "opsPageDeps");
   var Pages_Operations = {
     dashboard() {
-      const work = WorkCenter2.items().filter((x) => !HiddenCorePages.has(x.page) && AccessControl.can(x.page));
-      const shown = work.slice(0, 30);
-      const primary = [
+      const ws = UI5.activeWorkspace();
+      if (ws) {
+        const mods = UI5.workspaceModules(ws);
+        return `<div class="workspace-shell" style="--ws-color:${esc(ws.color || "#52647a")}"><div class="workspace-hero"><div class="workspace-hero-main"><div class="workspace-hero-icon">${icon(ws.icon || "file", "lg")}</div><div><h2>${esc(ws.name)}</h2></div></div><button class="btn ghost workspace-home-btn" data-ui-back-home="1">${icon("chevron", "sm")} الرجوع للصفحة الرئيسية</button></div><div class="workspace-grid">${mods.length ? mods.map((m) => `<button class="workspace-module" data-pages-action="openModule" data-pages-id="${m[0]}"><div class="module-icon">${icon(m[1])}</div><h3>${esc(m[2])}</h3></button>`).join("") : '<div class="empty-state">لا توجد وحدات متاحة لك داخل هذا القسم.</div>'}</div></div>`;
+      }
+      const all = UI5.workspaces().filter((w) => UI5.workspaceModules(w).length);
+      const quick = [
         AccessControl.can("invoices", "add") ? '<button class="btn primary" data-clean-action="newInvoice" data-clean-kind="customer">فاتورة مبيعات</button>' : "",
         AccessControl.can("receipts", "add") ? '<button class="btn ghost" data-form-open="receipt">سند قبض</button>' : "",
-        AccessControl.can("umrah-bookings", "add") ? '<button class="btn ghost" data-ui-page="umrah-bookings">الحجوزات</button>' : ""
+        AccessControl.can("payments", "add") ? '<button class="btn ghost" data-form-open="payment">سند صرف</button>' : ""
       ].join("");
-      const base = OperationsPageQueries.baseCurrency(opsPageDeps());
-      const balances = [];
-      if (AccessControl.can("invoices")) {
-        const invoices = OperationsPageQueries.collection(opsPageDeps(), "invoices");
-        const sales = invoices.filter((x) => x.kind === "customer" && x.status !== "draft" && live(x));
-        const metrics = Invoices2.listMetrics(sales);
-        balances.push([`${sales.filter((x) => N(metrics.get(x.id)?.remaining) > EPS).length}`, "فواتير مبيعات غير مسددة"]);
-        balances.push([`${new Set(sales.filter((x) => (x.partyType || "customer") === "customer" && x.dueDate && x.dueDate < today() && N(metrics.get(x.id)?.remaining) > EPS).map((x) => x.partyId)).size}`, "عملاء متأخرون في السداد"]);
-      }
-      const companyWide = !BranchScope2.currentId();
-      if (companyWide && AccessControl.can("treasury")) balances.push([money(Insights2.treasuryBase(), base), "رصيد الخزينة والبنوك"]);
-      if (companyWide && AccessControl.can("suppliers") && AccessControl.canViewCosts()) balances.push([money(Insights2.supplierPayablesBase(), base), "مستحقات الموردين"]);
-      if (companyWide && AccessControl.can("reports") && AccessControl.canViewCosts()) {
-        const month = Insights2.rangePnL(today().slice(0, 7) + "-01", today());
-        balances.push([money(month.revenue, base), "إيرادات الشهر"], [money(month.expense, base), "مصروفات الشهر"]);
-      }
-      const summary = balances.length ? `<div class="workspace-summary">${balances.map(([value, label]) => `<span><b>${esc(value)}</b> ${esc(label)}</span>`).join("")}</div>` : "";
-      const tasks = shown.map((x) => `<tr><td><b>${esc(x.title)}</b><div class="muted text-sm">${esc(x.text)}</div></td><td>${esc(x.group)}</td><td><span class="badge ${x.level === "critical" ? "red" : x.level === "warning" ? "orange" : "gray"}">${x.level === "critical" ? "عاجل" : x.level === "warning" ? "يحتاج متابعة" : "متابعة"}</span></td><td><button class="btn small ghost" data-work-action="open" data-work-page="${esc(x.page)}" data-work-id="${esc(x.recordId || "")}">${esc(x.action || "فتح")}</button></td></tr>`);
-      const shortcuts = UI5.shortcuts().map((p) => {
-        const m = UI5.pageMeta(p);
-        return `<button class="btn ghost" data-ui-page="${esc(p)}">${esc(m[2])}</button>`;
-      }).join("");
-      return UI5.pageHeader("الرئيسية", "", primary) + summary + `<section class="workspace-daily"><div class="card-head"><h3>تحتاج متابعة أو اعتماد (${work.length})</h3></div>${UI5.table(["المطلوب", "المجال", "الأولوية", "الإجراء"], tasks, "لا توجد عمليات تحتاج المتابعة.")}</section>${shortcuts ? `<section class="workspace-shortcuts"><h3>اختصاراتي</h3>${shortcuts}</section>` : ""}`;
+      return `<div class="portal-shell"><div class="portal-brand-hero"><img src="./icons/erp-192.png" alt="Elhafez Tourism"><div class="portal-brand-copy"><small>${esc(APP.manufacturer)}</small><b>${esc(APP.name)}</b><span>${esc(APP.product)}</span><em>${esc(APP.descriptionAr)}</em></div><div class="portal-brand-route" aria-hidden="true">✈</div></div>${quick ? `<div class="quick-actions">${quick}</div>` : ""}<div class="portal-grid">${all.length ? all.map((w) => {
+        const count = UI5.workspaceModules(w).length;
+        return `<button class="portal-card" style="--ws:${esc(w.color || "#52647a")}" data-ui-workspace="${esc(w.id)}"><div class="portal-icon">${icon(w.icon || "file", "lg")}</div><h3>${esc(w.name)}</h3><div class="portal-card-foot"><span>${count} ${count === 1 ? "وحدة" : "وحدات"}</span><b>دخول ←</b></div></button>`;
+      }).join("") : '<div class="empty-state">لا توجد أقسام مفعلة للعرض. يمكن لمدير النظام إضافتها من الإعدادات.</div>'}</div></div>`;
     },
     crm() {
       return CleanPages2.crm();

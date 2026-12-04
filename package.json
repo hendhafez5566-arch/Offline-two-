@@ -1,8 +1,8 @@
 {
   "name": "erp-professional-suite-commercial",
   "private": true,
-  "version": "32.5.73",
-  "description": "Elhafez Tourism Offline v32.5.73 — responsibility-based ERP interface review",
+  "version": "32.5.74",
+  "description": "Elhafez Tourism Offline v32.5.74 — classic interface with accounting corrections",
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/bundle-app.mjs && node scripts/copy-static.mjs && tsc -p server/tsconfig.json",
     "typecheck": "tsc -p tsconfig.json",
@@ -88,7 +88,7 @@
   },
   "erpRelease": {
     "channel": "offline-copy",
-    "notes": "v32.5.73: unified RTL interface and responsibility navigation; procurement owns existing contracts and inventory; offline fonts; no storage/schema migration. Review branch only.",
+    "notes": "v32.5.74: classic interface, reduced operational menus, accounting corrections and transfer duplicate confirmation.",
     "migrationRequired": false
   },
   "dependencies": {

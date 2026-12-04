@@ -5,7 +5,7 @@ const read=p=>readFileSync(p,'utf8'), umrahOps=read('src/core/umrah/operations.t
 const checks=[];const check=(name,pass)=>checks.push({name,pass:!!pass});
 check('Quick Navigation removed from topbar and sidebar',!html.includes('navigatorPanel')&&!html.includes('nav-switch-btn')&&!ui.includes('toggleNavigator')&&!ui.includes('انتقال سريع'));
 check('Umrah navigation follows the simplified workflow',nav.includes("'البرامج والتسعير'")&&nav.includes("'المبيعات والحجوزات'")&&nav.includes("'تشغيل الأفواج'")&&nav.includes("'المستندات والسياسات'")&&nav.includes('procurement: ['));
-check('Main sections use one sidebar and contextual workflow menus',ui.includes('<nav class="main-section-nav"')&&ui.includes('<details class="section-nav-group '));
+check('Main sections use one sidebar and contextual workflow menus',ui.includes('data-main-home="1"')&&ui.includes('data-workspace-page=')&&ui.includes('<details class="workspace-nav-section"'));
 check('Android text fields request keyboard suggestions',ui.includes('enhanceKeyboardInputs')&&ui.includes("setAttribute('autocomplete'")&&ui.includes("setAttribute('spellcheck','true')")&&ui.includes("setAttribute('autocorrect','on')")&&ui.includes("setAttribute('autocapitalize'"));
 check('Android keyboard resizes app content',manifest.includes('android:windowSoftInputMode="adjustResize"'));
 check('Global modal footer reset exists',ui.includes('UI.resetModalFooter=function')&&ui.includes('installModalFooterGuard'));
@@ -18,7 +18,7 @@ for(const theme of['executive','sand','graphite'])check(`Legacy theme ${theme} r
 for(const px of[13,14,15,16,17,18])check(`Font ${px}px preview exists`,pages.includes(`>${px}px</option>`)||pages.includes(`<b>${px}px</b>`));
 
 check('Umrah navigation has no disabled legacy group headers',!css.includes('umrah-nav-group-title{color:#91a4bf;font-size:10.5px;font-weight:850;padding:7px 9px 5px;pointer-events:none}'));
-check('Active route highlights its section and workflow group',ui.includes("g.items.some(i=>this.navModuleActive(i[0]))")&&ui.includes("ws?.id===w.id?'active':''"));
+check('Active route highlights its section and workflow group',ui.includes("g.items.some(i=>this.navModuleActive(i[0]))")&&ui.includes("b?.classList.add('active')")&&ui.includes('data-workspace-home='));
 check('Umrah programs expose central safe delete',(read('src/core/umrah/ui.ts')+umrahPagesText()).includes("DeleteCenter.button('umrahProgram',")&&read('src/core/delete-center.ts').includes("if(!['planning','contracting','pricing','cancelled'].includes(p.status))")&&read('src/core/delete-center.ts').includes("if(p.status==='closed')"));
 check('Program delete blocks financial/operational references',read('src/core/delete-center.ts').includes('programFinancialRefs')&&read('src/core/delete-center.ts').includes('programOperationalRefs'));
 check('High-volume Umrah lists separate current and historical records',(read('src/core/umrah/ui.ts')+umrahPagesText()).includes('UmrahCore_historyToolbar')&&(read('src/core/umrah/ui.ts')+umrahPagesText()).includes("programs: 'active'")&&(read('src/core/umrah/ui.ts')+umrahPagesText()).includes("'السجل السابق'"));
