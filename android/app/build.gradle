@@ -8,7 +8,15 @@ def elhafezReleaseSigningReady = elhafezKeystoreFile && file(elhafezKeystoreFile
 def elhafezAppId = System.getenv('ELHAFEZ_APP_ID') ?: 'com.elhafez.tourism.erp.offline'
 def elhafezTechnologyUrl = (System.getenv('ELHAFEZ_TECHNOLOGY_URL') ?: '').trim()
 
+def licensePublicKey = (System.getenv('ELHAFEZ_LICENSE_PUBLIC_KEY') ?: '').trim()
+def licenseRequired = System.getenv('ELHAFEZ_LICENSE_REQUIRED') == 'true'
+if (licenseRequired && !(licensePublicKey ==~ /[A-Za-z0-9_\-]{80,200}/)) {
+    throw new GradleException('Provide the owner application public key for a licensed customer build.')
+}
+
 android {
+    sourceSets.main.java.srcDir('../license-shared/src/main/java')
+
     namespace = "com.elhafez.tourism.erp.customer"
     compileSdk = rootProject.ext.compileSdkVersion
     buildFeatures {
@@ -17,6 +25,8 @@ android {
     defaultConfig {
         applicationId elhafezAppId
         buildConfigField "String", "ELHAFEZ_TECHNOLOGY_URL", groovy.json.JsonOutput.toJson('')
+        buildConfigField "boolean", "ELHAFEZ_LICENSE_REQUIRED", licenseRequired.toString()
+        buildConfigField "String", "ELHAFEZ_LICENSE_PUBLIC_KEY", groovy.json.JsonOutput.toJson(licensePublicKey)
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 32575

@@ -2,6 +2,7 @@ name: Elhafez Tourism Offline Android
 on:
   workflow_dispatch:
   push:
+    branches-ignore: [feat/android-offline-licensing]
     paths:
       - 'android/**'
       - 'src/**'

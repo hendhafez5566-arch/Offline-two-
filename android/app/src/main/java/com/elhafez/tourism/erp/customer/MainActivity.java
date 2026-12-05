@@ -56,6 +56,20 @@ public class MainActivity extends BridgeActivity {
     private String pendingBackupDownloadId = "";
     private String lastCanonicalPdfKey = "";
     private File lastCanonicalPdfFile = null;
+    private final android.os.Handler licenseTimer = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable checkLicense = this::enforceLicense;
+
+    private void enforceLicense() {
+        licenseTimer.removeCallbacks(checkLicense);
+        if (!LicenseActivity.enabled()) return;
+        long left = LicenseActivity.remaining(this);
+        if (left <= 0) {
+            LicenseActivity.showLock(this);
+        } else {
+            licenseTimer.postDelayed(checkLicense, Math.min(left, 15_000));
+        }
+    }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -79,12 +93,14 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onPause() {
         dispatchNativeEvent("erp:native-state", "{isActive:false}");
+        licenseTimer.removeCallbacks(checkLicense);
         super.onPause();
     }
 
     @Override
     public void onResume() {
         super.onResume();
+        enforceLicense();
         dispatchNativeEvent("erp:native-state", "{isActive:true}");
     }
 

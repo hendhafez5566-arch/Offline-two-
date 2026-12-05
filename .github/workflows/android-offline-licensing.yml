@@ -1,0 +1,46 @@
+name: Elhafez Offline Licensing APKs
+on:
+  push:
+    branches: [feat/android-offline-licensing]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm run mobile:sync
+      - name: Build owner app and licensed customer app when configured
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew :license-owner:assembleDebug
+          if [ -s license-owner-public-key.txt ]; then
+            export ELHAFEZ_LICENSE_PUBLIC_KEY="$(cat license-owner-public-key.txt)"
+            export ELHAFEZ_LICENSE_REQUIRED=true
+            export ELHAFEZ_APP_ID=com.elhafez.tourism.erp.licensed
+            ./gradlew :app:assembleDebug
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Elhafez-License-Manager
+          path: android/license-owner/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('android/license-owner-public-key.txt') != ''
+        with:
+          name: Elhafez-Accounting-Licensed
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
