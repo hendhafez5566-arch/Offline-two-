@@ -36,16 +36,21 @@ function openOperationFile(kind:string,id:string){
         `<button type="button" class="btn small ghost" data-ui-close-page="${target}" data-ui-close-page-id="${esc(recordId)}">${esc(label)}</button>`;
     const line=(label:string,detail:string,action='')=>
         `<div class="info-row"><div><b>${esc(label)}</b><div class="muted">${detail}</div></div>${action}</div>`;
+    const metrics=Invoices.listMetrics(invoices);
+    const brokerage=type==='service'&&entry.accountingRole==='intermediary';
+    const canViewCosts=AccessControl.canViewCosts();
     const invoiceRows=invoices.map(row=>{
         const posted=live(row)&&row.status!=='draft';
-        const remaining=posted?Invoices.remaining(row):0;
-        const details=`${money(Invoices.total(row),row.currency)} • ${esc(sl(row.status))}${posted?' • متبقي '+money(remaining,row.currency):''}`;
+        const {total,remaining:openBalance}=metrics.get(row.id);
+        const remaining=posted?openBalance:0;
+        const details=`${money(total,row.currency)} • ${esc(sl(row.status))}${posted?' • متبقي '+money(remaining,row.currency):''}`;
         const supplier=isSupplier(row);
-        const label=supplier?'فاتورة مورد':'فاتورة عميل';
-        const print=AccessControl.can('invoices','print')?`<button type="button" class="btn small ghost" data-print-invoice="${esc(row.id)}">${esc(row.no)}</button>`:open('invoices',row.id,row.no);
+        const label=supplier?'فاتورة مورد':row.partyType==='agent'?'فاتورة مندوب':'فاتورة عميل';
+        const original=`<button type="button" class="btn small ghost" data-operation-invoice="${supplier?'supplier':'customer'}" data-operation-invoice-id="${esc(row.id)}">${esc(row.no)}</button>`;
+        const print=AccessControl.can('invoices','print')?`<button type="button" class="btn small ghost" data-print-invoice="${esc(row.id)}">طباعة</button>`:'';
         const settlement=remaining>EPS&&AccessControl.can(supplier?'payments':'receipts','add')?
             `<button type="button" class="btn small primary" data-clean-action="${supplier?'invoicePayment':'invoiceReceipt'}" data-clean-id="${esc(row.id)}" data-clean-party-type="${esc(row.partyType||'customer')}" data-clean-party-id="${esc(row.partyId)}" data-clean-currency="${esc(row.currency)}" data-clean-amount="${esc(remaining)}">${supplier?'صرف':'قبض'}</button>`:'';
-        return line(label,details,`<div class="quick-actions">${print}${settlement}</div>`);
+        return line(label,details,`<div class="quick-actions">${original}${print}${settlement}</div>`);
     });
     const commissions=AccessControl.canViewCosts()&&AccessControl.can('agents')?
         Store.get('commissions').filter(row=>inBranch(row)&&(entry.commissionId===row.id||linked(row))):[];
@@ -67,9 +72,16 @@ function openOperationFile(kind:string,id:string){
     const programReservations=contractsVisible&&type==='umrah-booking'&&entry.programId?(Store.get('umrahContractReservations')||[]).filter(row=>row.programId===entry.programId&&row.active!==false&&inBranch(row)):[];
     const capacity=serviceAllocations.length||programReservations.length?
         line('التعاقدات والسعة',programReservations.length?'سعة مرتبطة بالبرنامج المشترك':'سعة مرتبطة بالخدمة',open('umrah-contracts','','فتح التعاقدات')):'';
-    const cost=AccessControl.canViewCosts()&&type==='service'&&entry.cost!==undefined?
+    // Use original invoice lines so changes to exchange rates cannot change the recorded fee.
+    const brokerageRows=brokerage&&canViewCosts?invoices.filter(row=>!isSupplier(row)).flatMap(row=>{
+        const fee=Invoices.effectiveLines(row).filter(item=>item.line.accountId==='4200');
+        if(!(row.lines||[]).some(item=>item.accountId==='2760')||!fee.length)return [];
+        const net=fee.reduce((sum,item)=>sum+item.net,0),tax=fee.reduce((sum,item)=>sum+item.tax,0);
+        return [line('عمولة الوساطة',money(net,row.currency)+' قبل الضريبة • ضريبة '+money(tax,row.currency)+' • '+esc(sl(row.status)))];
+    }):[];
+    const cost=canViewCosts&&type==='service'&&!brokerage&&entry.cost!==undefined?
         line('التكلفة المسجلة للخدمة',money(entry.cost,entry.costCurrency||entry.saleCurrency)):'';
-    const finance=[...invoiceRows,...voucherRows('receipts'),...voucherRows('payments'),...commissionRows,cost,capacity].join('');
+    const finance=[...invoiceRows,...voucherRows('receipts'),...voucherRows('payments'),...commissionRows,...brokerageRows,cost,capacity].join('');
     UmrahCore_Forms.view('الملف المالي — '+S(entry.no),type==='service'?'الخدمة السياحية':'الحجز',
         `<div class="card" data-operation-finance>${finance||'<div class="empty">لا توجد مستندات مالية مرتبطة متاحة للعرض.</div>'}</div>`);
 }

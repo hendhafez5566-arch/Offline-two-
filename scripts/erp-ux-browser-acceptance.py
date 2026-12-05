@@ -114,6 +114,11 @@ async def main():
                 document.querySelector(`[data-operation-file="service"][data-operation-id="${service.id}"]`).click();
                 let operation = document.querySelector('[data-operation-finance]');
                 check(operation.querySelectorAll('[data-print-invoice]').length===2,'links both original service invoices');
+                operation.querySelector('[data-operation-invoice="supplier"]').click();
+                check(UI.current==='invoices'&&UI.focusId===service.supplierInvoiceId
+                    &&document.querySelector(`[data-print-invoice="${service.supplierInvoiceId}"]`),'supplier invoice opens in the original supplier invoices list');
+                Pages.openOperationFile('service',service.id);
+                operation=document.querySelector('[data-operation-finance]');
                 check(operation.querySelector('[data-clean-action="invoiceReceipt"]').dataset.cleanId===service.customerInvoiceId,'collection uses original invoice');
                 check(operation.querySelector('[data-clean-action="invoicePayment"]').dataset.cleanId===service.supplierInvoiceId,'payment uses original invoice');
                 document.querySelector('[data-operation-finance] [data-clean-action="invoiceReceipt"]').click();
@@ -168,6 +173,13 @@ async def main():
                 const fxPayment=Transactions.addPayment({date,partyType:'supplier',partyId:fxSupplier.id,
                     treasuryId:dollarTreasury.id,invoiceId:fxPayable.id,currency:'USD',amount:180});
                 check(Invoices.remaining(fxPayable)===180,'partial supplier settlement preserves foreign balance');
+                Pages.openOperationFile('service',fxBrokerage.id);
+                operation=document.querySelector('[data-operation-finance]');
+                check(operation.textContent.includes('عمولة الوساطة')&&operation.textContent.includes(money(2000,'EGP'))
+                    &&operation.textContent.includes(money(280,'EGP')),'financial file shows the recorded brokerage fee and tax in the sale currency');
+                check(operation.querySelector('[data-clean-action="invoicePayment"]').dataset.cleanAmount==='180'
+                    &&operation.textContent.includes(money(180,'USD')),'financial file shows remaining payable in supplier currency');
+                UI.closeModal(true);
                 Transactions.voidPayment(fxPayment.id,'عكس سداد الوساطة بالعملة الأجنبية');
                 const abortRevaluation = new Error('fixture rollback');
                 let revaluation;

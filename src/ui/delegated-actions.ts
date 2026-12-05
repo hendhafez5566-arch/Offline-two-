@@ -60,6 +60,16 @@ const UIDelegatedActions:any={
   if((el=hit('[data-umrah-close-page]'))){const page=el.dataset.umrahClosePage;if(page){e.preventDefault();UmrahCore_Forms.close();UmrahCore_UI.openPage(page);return true}}
   if((el=hit('[data-umrah-close-program-overview]'))){const id=el.dataset.umrahCloseProgramOverview;if(id){e.preventDefault();UmrahCore_Forms.close();UmrahCore_Actions.programOverview(id);return true}}
   if((el=hit('[data-umrah-close-erp]'))){const page=el.dataset.umrahCloseErp;if(page){e.preventDefault();UmrahCore_Forms.close();UmrahCore_Bridge.openERP(page);return true}}
+  if((el=hit('[data-operation-invoice]'))){
+    const kind=el.dataset.operationInvoice,id=el.dataset.operationInvoiceId;
+    if(id&&(kind==='customer'||kind==='supplier')){
+      e.preventDefault();
+      ui.closeModalAll(true);
+      CleanPages.setInvoiceKind(kind);
+      ui.openPage('invoices',id);
+      return true;
+    }
+  }
   if((el=hit('[data-ui-close-page]'))){const page=el.dataset.uiClosePage,id=el.dataset.uiClosePageId||'';if(page){e.preventDefault();ui.closeModalAll(true);ui.openPage(page,id);return true}}
   if((el=hit('[data-commercial-template]'))){const type=el.dataset.commercialTemplate;if(type){e.preventDefault();CommercialData.template(type);return true}}
   if((el=hit('[data-commercial-export]'))){const type=el.dataset.commercialExport;if(type){e.preventDefault();CommercialData.exportType(type);return true}}

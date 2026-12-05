@@ -13188,6 +13188,16 @@
           return true;
         }
       }
+      if (el = hit("[data-operation-invoice]")) {
+        const kind = el.dataset.operationInvoice, id = el.dataset.operationInvoiceId;
+        if (id && (kind === "customer" || kind === "supplier")) {
+          e.preventDefault();
+          ui.closeModalAll(true);
+          CleanPages.setInvoiceKind(kind);
+          ui.openPage("invoices", id);
+          return true;
+        }
+      }
       if (el = hit("[data-ui-close-page]")) {
         const page = el.dataset.uiClosePage, id = el.dataset.uiClosePageId || "";
         if (page) {
@@ -24153,15 +24163,20 @@
     const invoiceIds = new Set(invoices.map((row) => row.id));
     const open = /* @__PURE__ */ __name((target, recordId, label) => `<button type="button" class="btn small ghost" data-ui-close-page="${target}" data-ui-close-page-id="${esc(recordId)}">${esc(label)}</button>`, "open");
     const line = /* @__PURE__ */ __name((label, detail, action = "") => `<div class="info-row"><div><b>${esc(label)}</b><div class="muted">${detail}</div></div>${action}</div>`, "line");
+    const metrics = Invoices2.listMetrics(invoices);
+    const brokerage = type === "service" && entry.accountingRole === "intermediary";
+    const canViewCosts = AccessControl.canViewCosts();
     const invoiceRows = invoices.map((row) => {
       const posted = live(row) && row.status !== "draft";
-      const remaining = posted ? Invoices2.remaining(row) : 0;
-      const details = `${money(Invoices2.total(row), row.currency)} • ${esc(sl(row.status))}${posted ? " • متبقي " + money(remaining, row.currency) : ""}`;
+      const { total, remaining: openBalance } = metrics.get(row.id);
+      const remaining = posted ? openBalance : 0;
+      const details = `${money(total, row.currency)} • ${esc(sl(row.status))}${posted ? " • متبقي " + money(remaining, row.currency) : ""}`;
       const supplier = isSupplier(row);
-      const label = supplier ? "فاتورة مورد" : "فاتورة عميل";
-      const print = AccessControl.can("invoices", "print") ? `<button type="button" class="btn small ghost" data-print-invoice="${esc(row.id)}">${esc(row.no)}</button>` : open("invoices", row.id, row.no);
+      const label = supplier ? "فاتورة مورد" : row.partyType === "agent" ? "فاتورة مندوب" : "فاتورة عميل";
+      const original = `<button type="button" class="btn small ghost" data-operation-invoice="${supplier ? "supplier" : "customer"}" data-operation-invoice-id="${esc(row.id)}">${esc(row.no)}</button>`;
+      const print = AccessControl.can("invoices", "print") ? `<button type="button" class="btn small ghost" data-print-invoice="${esc(row.id)}">طباعة</button>` : "";
       const settlement = remaining > EPS && AccessControl.can(supplier ? "payments" : "receipts", "add") ? `<button type="button" class="btn small primary" data-clean-action="${supplier ? "invoicePayment" : "invoiceReceipt"}" data-clean-id="${esc(row.id)}" data-clean-party-type="${esc(row.partyType || "customer")}" data-clean-party-id="${esc(row.partyId)}" data-clean-currency="${esc(row.currency)}" data-clean-amount="${esc(remaining)}">${supplier ? "صرف" : "قبض"}</button>` : "";
-      return line(label, details, `<div class="quick-actions">${print}${settlement}</div>`);
+      return line(label, details, `<div class="quick-actions">${original}${print}${settlement}</div>`);
     });
     const commissions = AccessControl.canViewCosts() && AccessControl.can("agents") ? Store.get("commissions").filter((row) => inBranch(row) && (entry.commissionId === row.id || linked(row))) : [];
     const commissionIds = new Set(commissions.map((row) => row.id));
@@ -24181,8 +24196,14 @@
     const serviceAllocations = contractsVisible && type === "service" ? (Store.get("serviceInventoryAllocations") || []).filter((row) => row.serviceId === id && inBranch(row)) : [];
     const programReservations = contractsVisible && type === "umrah-booking" && entry.programId ? (Store.get("umrahContractReservations") || []).filter((row) => row.programId === entry.programId && row.active !== false && inBranch(row)) : [];
     const capacity = serviceAllocations.length || programReservations.length ? line("التعاقدات والسعة", programReservations.length ? "سعة مرتبطة بالبرنامج المشترك" : "سعة مرتبطة بالخدمة", open("umrah-contracts", "", "فتح التعاقدات")) : "";
-    const cost = AccessControl.canViewCosts() && type === "service" && entry.cost !== void 0 ? line("التكلفة المسجلة للخدمة", money(entry.cost, entry.costCurrency || entry.saleCurrency)) : "";
-    const finance = [...invoiceRows, ...voucherRows("receipts"), ...voucherRows("payments"), ...commissionRows, cost, capacity].join("");
+    const brokerageRows = brokerage && canViewCosts ? invoices.filter((row) => !isSupplier(row)).flatMap((row) => {
+      const fee = Invoices2.effectiveLines(row).filter((item) => item.line.accountId === "4200");
+      if (!(row.lines || []).some((item) => item.accountId === "2760") || !fee.length) return [];
+      const net = fee.reduce((sum, item) => sum + item.net, 0), tax = fee.reduce((sum, item) => sum + item.tax, 0);
+      return [line("عمولة الوساطة", money(net, row.currency) + " قبل الضريبة • ضريبة " + money(tax, row.currency) + " • " + esc(sl(row.status)))];
+    }) : [];
+    const cost = canViewCosts && type === "service" && !brokerage && entry.cost !== void 0 ? line("التكلفة المسجلة للخدمة", money(entry.cost, entry.costCurrency || entry.saleCurrency)) : "";
+    const finance = [...invoiceRows, ...voucherRows("receipts"), ...voucherRows("payments"), ...commissionRows, ...brokerageRows, cost, capacity].join("");
     UmrahCore_Forms.view(
       "الملف المالي — " + S(entry.no),
       type === "service" ? "الخدمة السياحية" : "الحجز",
