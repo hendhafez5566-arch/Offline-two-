@@ -201,7 +201,15 @@ async def main():
                 UI.openPage('umrah-costing');
                 check(UI.current==='umrah-costing','historical costing link retained');
                 UI.backHome();
-                check(!!document.querySelector('#pages [data-clean-action="newInvoice"]'),'home invoice shortcut');
+                check(!document.querySelector('#pages .portal-shell [data-clean-action="newInvoice"], #pages .portal-shell [data-form-open="receipt"], #pages .portal-shell [data-form-open="payment"]'),'home entry actions removed');
+                let openedLicense=false;
+                window.NativeShell={hasOfflineLicense:()=>true,openOfflineLicense:()=>{openedLicense=true}};
+                UI.renderCurrent();
+                document.querySelector('#pages [data-offline-license]').click();
+                check(openedLicense,'licensed Android home opens native license status');
+                delete window.NativeShell;
+                UI.renderCurrent();
+                check(!document.querySelector('#pages [data-offline-license]'),'web home hides native license status');
                 UI.openPage('quotations');Forms.open('quotation');
                 let more=document.querySelector('#modalBody details.commercial-more');
                 check(more&&!more.open,'quotation optional fields initially folded');

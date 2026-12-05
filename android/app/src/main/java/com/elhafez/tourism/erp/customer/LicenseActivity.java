@@ -21,8 +21,11 @@ import com.elhafez.license.OfflineLicense;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
+import java.util.Date;
+import java.text.DateFormat;
 
 public final class LicenseActivity extends Activity {
+    static final String VIEW_STATUS = "view_license_status";
     private static final String PREFS = "offline_license";
 
     static boolean enabled() { return BuildConfig.ELHAFEZ_LICENSE_REQUIRED; }
@@ -42,12 +45,16 @@ public final class LicenseActivity extends Activity {
         try {
             SharedPreferences prefs = context.getSharedPreferences(PREFS, MODE_PRIVATE);
             long now = trustedTime(context, prefs);
-            long expiry = OfflineLicense.expiration(OfflineLicense.publicKey(BuildConfig.ELHAFEZ_LICENSE_PUBLIC_KEY),
-                prefs.getString("token", ""), deviceId(context), now);
+            long expiry = expiration(context, prefs.getString("token", ""), now);
             return Math.max(0, expiry - now);
         } catch (Exception error) {
             return 0;
         }
+    }
+
+    private static long expiration(Context context, String token, long now) throws Exception {
+        return OfflineLicense.expiration(OfflineLicense.publicKey(BuildConfig.ELHAFEZ_LICENSE_PUBLIC_KEY),
+            token, deviceId(context), now);
     }
 
     private static synchronized long trustedTime(Context context, SharedPreferences prefs) {
@@ -81,7 +88,8 @@ public final class LicenseActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        if (remaining(this) > 0) {
+        boolean showStatus = getIntent().getBooleanExtra(VIEW_STATUS, false);
+        if (!showStatus && remaining(this) > 0) {
             openAccounting();
             return;
         }
@@ -98,8 +106,23 @@ public final class LicenseActivity extends Activity {
 
         TextView title = new TextView(this);
         title.setTextSize(24);
-        title.setText(prefs.contains("token") ? "انتهت صلاحية الترخيص أو تعذر التحقق منه" : "تفعيل الحافظ للمحاسبة");
+        title.setText("ترخيص الحافظ للمحاسبة");
         body.addView(title);
+        TextView status = new TextView(this);
+        status.setPadding(0, pad / 2, 0, pad);
+        status.setTextSize(17);
+        try {
+            long now = trustedTime(this, prefs);
+            long expiry = expiration(this, prefs.getString("token", ""), now);
+            String date = DateFormat.getDateTimeInstance().format(new Date(expiry));
+            long hours = (Math.max(0, expiry - now) + 3_599_999L) / 3_600_000L;
+            status.setText((expiry > now ? "الحالة: ساري" : "الحالة: انتهى")
+                + "\nتاريخ الانتهاء: " + date
+                + (expiry > now ? "\nالمتبقي: " + hours / 24 + " يوم و" + hours % 24 + " ساعة تقريبًا" : ""));
+        } catch (Exception error) {
+            status.setText(prefs.contains("token") ? "الحالة: تعذر التحقق" : "الحالة: يحتاج للتفعيل");
+        }
+        body.addView(status);
 
         final String device;
         try {
@@ -119,25 +142,40 @@ public final class LicenseActivity extends Activity {
         body.addView(copy);
 
         EditText input = new EditText(this);
-        input.setHint("الصق كود الترخيص");
+        input.setHint("الصق كود التفعيل أو التجديد");
+        input.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(512) });
         input.setTextDirection(View.TEXT_DIRECTION_LTR);
         input.setSingleLine();
         body.addView(input);
         TextView message = new TextView(this);
         Button activate = new Button(this);
-        activate.setText("تفعيل");
+        activate.setText("حفظ كود الترخيص");
         activate.setOnClickListener(view -> {
             try {
                 String token = input.getText().toString().trim();
                 long now = trustedTime(this, prefs);
-                long expiry = OfflineLicense.expiration(OfflineLicense.publicKey(BuildConfig.ELHAFEZ_LICENSE_PUBLIC_KEY),
-                    token, device, now);
+                long expiry = expiration(this, token, now);
                 if (expiry <= now) {
                     message.setText("انتهت مدة هذا الكود. اطلب كودًا جديدًا.");
                     return;
                 }
+                long currentExpiry;
+                try {
+                    currentExpiry = expiration(this, prefs.getString("token", ""), now);
+                } catch (Exception ignored) {
+                    currentExpiry = 0;
+                }
+                if (currentExpiry > now && expiry <= currentExpiry) {
+                    message.setText("الترخيص الحالي ينتهي في نفس الموعد أو بعد الكود الجديد.");
+                    return;
+                }
                 if (!prefs.edit().putString("token", token).commit()) throw new IllegalStateException();
-                openAccounting();
+                if (showStatus) {
+                    android.widget.Toast.makeText(this, "تم تجديد الترخيص", android.widget.Toast.LENGTH_SHORT).show();
+                    finish();
+                } else {
+                    openAccounting();
+                }
             } catch (Exception error) {
                 message.setText("الكود غير صالح لهذا الجهاز. تأكد من نسخه بالكامل ومن ضبط تاريخ الموبايل.");
             }

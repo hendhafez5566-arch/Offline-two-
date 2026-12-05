@@ -33,7 +33,7 @@ jobs:
             export ELHAFEZ_LICENSE_PUBLIC_KEY="$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 | openssl pkey -pubout -outform DER | base64 -w0 | tr '+/' '_-' | tr -d '=')"
           fi
           export ELHAFEZ_LICENSE_REQUIRED=true
-          export ELHAFEZ_APP_ID=com.elhafez.tourism.erp.licensed
+          export ELHAFEZ_APP_ID=com.elhafez.tourism.erp.licensed.mobile
           ./gradlew :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:

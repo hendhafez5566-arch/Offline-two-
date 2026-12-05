@@ -74,6 +74,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         WebView webView = getBridge().getWebView();
+        webView.setVerticalScrollBarEnabled(false);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             webView.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
         }
@@ -127,6 +128,16 @@ public class MainActivity extends BridgeActivity {
     }
 
     private class NativeShellBridge {
+        @JavascriptInterface
+        public boolean hasOfflineLicense() { return LicenseActivity.enabled(); }
+
+        @JavascriptInterface
+        public void openOfflineLicense() {
+            if (!LicenseActivity.enabled()) return;
+            runOnUiThread(() -> startActivity(new Intent(MainActivity.this, LicenseActivity.class)
+                .putExtra(LicenseActivity.VIEW_STATUS, true)));
+        }
+
         @JavascriptInterface
         public String getOwnerBaseUrl() {
             return "";

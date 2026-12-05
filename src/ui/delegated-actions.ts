@@ -14,6 +14,11 @@ const UIDelegatedActions:any={
   if(!target?.closest)return false;
   const hit=(selector:string)=>target.closest(selector) as HTMLElement|null;
   let el:HTMLElement|null;
+  if(hit('[data-offline-license]')){
+   e.preventDefault();
+   (window as any).NativeShell?.openOfflineLicense?.();
+   return true;
+  }
   if((el=hit('[data-operation-file]'))){e.preventDefault();Pages.openOperationFile(el.dataset.operationFile||'',el.dataset.operationId||'');return true}
   if((el=hit('[data-remove-parent]'))){e.preventDefault();el.parentElement?.remove();return true}
   if((el=hit('[data-ui-back-home]'))){e.preventDefault();ui.backHome();return true}

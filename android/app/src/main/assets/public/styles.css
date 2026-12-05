@@ -843,3 +843,13 @@ body.sidebar-auto .sidebar:not(:hover) .workspace-nav-section>summary{display:no
 #modalBody details.commercial-more>summary{list-style:revert;cursor:pointer;font-weight:650;font-size:calc(13px * var(--font-scale));color:var(--text-2)}
 #modalBody details.commercial-more[open]>summary{margin-bottom:14px;color:var(--brand)}
 #modalBody details.commercial-more>.form-grid{gap:12px}
+
+
+.portal-license{display:flex;justify-content:flex-end;margin:8px 0}
+.portal-license .btn{min-height:44px}
+@media(max-width:780px){
+ .native-android .sidebar.open{scrollbar-gutter:auto}
+ .native-android .sidebar #nav{touch-action:pan-y;scrollbar-width:none}
+ .native-android .sidebar:not(.open){pointer-events:none}
+ .native-android .content{padding-right:max(12px,env(safe-area-inset-right))}
+}

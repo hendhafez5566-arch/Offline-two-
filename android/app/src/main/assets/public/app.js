@@ -651,7 +651,7 @@
   var accountTypeLabel = /* @__PURE__ */ __name((t) => ({ asset: "أصول", liability: "خصوم", equity: "حقوق ملكية", revenue: "إيرادات", expense: "مصروفات", group: "مجموعة" })[t] || t, "accountTypeLabel");
   var natureLabel = /* @__PURE__ */ __name((n) => ({ debit: "مدين", credit: "دائن" })[n] || n, "natureLabel");
   var expenseModeLabel = /* @__PURE__ */ __name((m) => ({ paid: "مدفوع الآن", accrued: "مستحق", prepaid: "مصروف مقدم" })[m] || m, "expenseModeLabel");
-  var APP = { name: "Elhafez", product: "نظام السياحة والحج والعمرة", descriptionAr: "نظام إدارة شركات السياحة والحج والعمرة", manufacturer: "Elhafez Technology", tagline: "حلول البرمجيات والذكاء الاصطناعي", version: "32.5.75", offlineEdition: true, schema: "erp-professional-suite-v32.2-commercial-offline", storage: "erp_professional_suite_v32_2_commercial_offline", session: "erp_suite_v32_2_commercial_offline_user", filesDb: "erp_professional_suite_v32_2_commercial_offline_files", dataDb: "erp_professional_suite_v32_2_commercial_offline_data", tenantStorage: "erp_suite_v32_2_commercial_offline_tenant", legacyStorage: "", legacyFilesDb: "" };
+  var APP = { name: "Elhafez", product: "نظام السياحة والحج والعمرة", descriptionAr: "نظام إدارة شركات السياحة والحج والعمرة", manufacturer: "Elhafez Technology", tagline: "حلول البرمجيات والذكاء الاصطناعي", version: "32.5.76", offlineEdition: true, schema: "erp-professional-suite-v32.2-commercial-offline", storage: "erp_professional_suite_v32_2_commercial_offline", session: "erp_suite_v32_2_commercial_offline_user", filesDb: "erp_professional_suite_v32_2_commercial_offline_files", dataDb: "erp_professional_suite_v32_2_commercial_offline_data", tenantStorage: "erp_suite_v32_2_commercial_offline_tenant", legacyStorage: "", legacyFilesDb: "" };
   if (document.querySelector?.('meta[name="erp-accounting-mode"][content="connected"]')) {
     APP.offlineEdition = false;
     APP.storage += "_connected";
@@ -12809,6 +12809,11 @@
       if (!target?.closest) return false;
       const hit = /* @__PURE__ */ __name((selector) => target.closest(selector), "hit");
       let el;
+      if (hit("[data-offline-license]")) {
+        e.preventDefault();
+        window.NativeShell?.openOfflineLicense?.();
+        return true;
+      }
       if (el = hit("[data-operation-file]")) {
         e.preventDefault();
         Pages.openOperationFile(el.dataset.operationFile || "", el.dataset.operationId || "");
@@ -24220,12 +24225,8 @@
         return `<div class="workspace-shell" style="--ws-color:${esc(ws.color || "#52647a")}"><div class="workspace-hero"><div class="workspace-hero-main"><div class="workspace-hero-icon">${icon(ws.icon || "file", "lg")}</div><div><h2>${esc(ws.name)}</h2></div></div><button class="btn ghost workspace-home-btn" data-ui-back-home="1">${icon("chevron", "sm")} الرجوع للصفحة الرئيسية</button></div><div class="workspace-grid">${mods.length ? mods.map((m) => `<button class="workspace-module" data-pages-action="openModule" data-pages-id="${m[0]}"><div class="module-icon">${icon(m[1])}</div><h3>${esc(m[2])}</h3></button>`).join("") : '<div class="empty-state">لا توجد وحدات متاحة لك داخل هذا القسم.</div>'}</div></div>`;
       }
       const all = UI5.workspaces().filter((w) => UI5.workspaceModules(w).length);
-      const quick = [
-        AccessControl.can("invoices", "add") ? '<button class="btn primary" data-clean-action="newInvoice" data-clean-kind="customer">فاتورة مبيعات</button>' : "",
-        AccessControl.can("receipts", "add") ? '<button class="btn ghost" data-form-open="receipt">سند قبض</button>' : "",
-        AccessControl.can("payments", "add") ? '<button class="btn ghost" data-form-open="payment">سند صرف</button>' : ""
-      ].join("");
-      return `<div class="portal-shell"><div class="portal-brand-hero"><img src="./icons/erp-192.png" alt="Elhafez Tourism"><div class="portal-brand-copy"><small>${esc(APP.manufacturer)}</small><b>${esc(APP.name)}</b><span>${esc(APP.product)}</span><em>${esc(APP.descriptionAr)}</em></div><div class="portal-brand-route" aria-hidden="true">✈</div></div>${quick ? `<div class="quick-actions">${quick}</div>` : ""}<div class="portal-grid">${all.length ? all.map((w) => {
+      const license = window.NativeShell?.hasOfflineLicense?.() ? '<button type="button" class="btn ghost" data-offline-license>الترخيص</button>' : "";
+      return `<div class="portal-shell"><div class="portal-brand-hero"><img src="./icons/erp-192.png" alt="Elhafez Tourism"><div class="portal-brand-copy"><small>${esc(APP.manufacturer)}</small><b>${esc(APP.name)}</b><span>${esc(APP.product)}</span><em>${esc(APP.descriptionAr)}</em></div><div class="portal-brand-route" aria-hidden="true">✈</div></div>${license ? `<div class="portal-license">${license}</div>` : ""}<div class="portal-grid">${all.length ? all.map((w) => {
         const count = UI5.workspaceModules(w).length;
         return `<button class="portal-card" style="--ws:${esc(w.color || "#52647a")}" data-ui-workspace="${esc(w.id)}"><div class="portal-icon">${icon(w.icon || "file", "lg")}</div><h3>${esc(w.name)}</h3><div class="portal-card-foot"><span>${count} ${count === 1 ? "وحدة" : "وحدات"}</span><b>دخول ←</b></div></button>`;
       }).join("") : '<div class="empty-state">لا توجد أقسام مفعلة للعرض. يمكن لمدير النظام إضافتها من الإعدادات.</div>'}</div></div>`;
@@ -27600,7 +27601,7 @@
       const h = new Headers(input instanceof Request ? input.headers : void 0);
       if (init?.headers) new Headers(init.headers).forEach((v, k) => h.set(k, v));
       h.set("X-ERP-Mobile", "android");
-      h.set("X-ERP-Mobile-Version", "32.5.75");
+      h.set("X-ERP-Mobile-Version", "32.5.76");
       return h;
     }, "mergeHeaders");
     if (!offlineEdition) BrowserPlatform.replaceFetch((async (input, init = {}) => {
@@ -28089,7 +28090,7 @@
       releaseCheckBusy = true;
       lastReleaseCheck = now2;
       try {
-        const response = await nativeFetch(`${API_BASE}/api/health?_=${now2}`, { cache: "no-store", headers: { "Cache-Control": "no-cache", "X-ERP-Mobile": "android", "X-ERP-Mobile-Version": "32.5.75" } });
+        const response = await nativeFetch(`${API_BASE}/api/health?_=${now2}`, { cache: "no-store", headers: { "Cache-Control": "no-cache", "X-ERP-Mobile": "android", "X-ERP-Mobile-Version": "32.5.76" } });
         if (!response.ok) return false;
         const payload = await response.json();
         const remote = String(payload?.version || "").match(/\d+\.\d+\.\d+/)?.[0] || "";
