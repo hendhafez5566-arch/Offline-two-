@@ -79,7 +79,7 @@ const accountTypeLabel=t=>({asset:'أصول',liability:'خصوم',equity:'حقو
 const natureLabel=n=>({debit:'مدين',credit:'دائن'})[n]||n;
 const expenseModeLabel=m=>({paid:'مدفوع الآن',accrued:'مستحق',prepaid:'مصروف مقدم'})[m]||m;
 
-const APP={name:'Elhafez',product:'نظام السياحة والحج والعمرة',descriptionAr:'نظام إدارة شركات السياحة والحج والعمرة',manufacturer:'Elhafez Technology',tagline:'حلول البرمجيات والذكاء الاصطناعي',version:'32.5.74',offlineEdition:true,schema:'erp-professional-suite-v32.2-commercial-offline',storage:'erp_professional_suite_v32_2_commercial_offline',session:'erp_suite_v32_2_commercial_offline_user',filesDb:'erp_professional_suite_v32_2_commercial_offline_files',dataDb:'erp_professional_suite_v32_2_commercial_offline_data',tenantStorage:'erp_suite_v32_2_commercial_offline_tenant',legacyStorage:'',legacyFilesDb:''};
+const APP={name:'Elhafez',product:'نظام السياحة والحج والعمرة',descriptionAr:'نظام إدارة شركات السياحة والحج والعمرة',manufacturer:'Elhafez Technology',tagline:'حلول البرمجيات والذكاء الاصطناعي',version:'32.5.75',offlineEdition:true,schema:'erp-professional-suite-v32.2-commercial-offline',storage:'erp_professional_suite_v32_2_commercial_offline',session:'erp_suite_v32_2_commercial_offline_user',filesDb:'erp_professional_suite_v32_2_commercial_offline_files',dataDb:'erp_professional_suite_v32_2_commercial_offline_data',tenantStorage:'erp_suite_v32_2_commercial_offline_tenant',legacyStorage:'',legacyFilesDb:''};
 if (document.querySelector?.('meta[name="erp-accounting-mode"][content="connected"]')) {
  APP.offlineEdition=false;
  APP.storage+='_connected';

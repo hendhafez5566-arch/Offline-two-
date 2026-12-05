@@ -8,12 +8,13 @@ import { CommercialData } from '../commercial/data-exchange';
 import { UnifiedParty } from '../crm/unified-party';
 import { Party360 } from './party360';
 import { Print, Reports } from '../reports/printing';
-import { Actions, CleanPages, CommercialActions, CommercialUX, Forms, OutputCenter, UmrahCore_Actions, UmrahCore_Bridge, UmrahCore_ContractCenter, UmrahCore_DB, UmrahCore_Forms, UmrahCore_Guided, UmrahCore_Inventory, UmrahCore_PrintView, UmrahCore_ProgramWizard, UmrahCore_QuickCreate, UmrahCore_State, UmrahCore_UI, UmrahCore_Wizard, UmrahCore_vehicleCaps, WorkCenter } from '../core/late-bindings';
+import { Actions, Pages, CleanPages, CommercialActions, CommercialUX, Forms, OutputCenter, UmrahCore_Actions, UmrahCore_Bridge, UmrahCore_ContractCenter, UmrahCore_DB, UmrahCore_Forms, UmrahCore_Guided, UmrahCore_Inventory, UmrahCore_PrintView, UmrahCore_ProgramWizard, UmrahCore_QuickCreate, UmrahCore_State, UmrahCore_UI, UmrahCore_Wizard, UmrahCore_vehicleCaps, WorkCenter } from '../core/late-bindings';
 const UIDelegatedActions:any={
  handle(target:Element|null,e:Event,ui:any){
   if(!target?.closest)return false;
   const hit=(selector:string)=>target.closest(selector) as HTMLElement|null;
   let el:HTMLElement|null;
+  if((el=hit('[data-operation-file]'))){e.preventDefault();Pages.openOperationFile(el.dataset.operationFile||'',el.dataset.operationId||'');return true}
   if((el=hit('[data-remove-parent]'))){e.preventDefault();el.parentElement?.remove();return true}
   if((el=hit('[data-ui-back-home]'))){e.preventDefault();ui.backHome();return true}
   if((el=hit('[data-ui-toggle-shortcut]'))){e.preventDefault();ui.toggleShortcut();return true}
