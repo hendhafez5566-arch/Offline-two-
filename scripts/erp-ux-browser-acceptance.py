@@ -205,11 +205,14 @@ async def main():
                 let openedLicense=false;
                 window.NativeShell={hasOfflineLicense:()=>true,openOfflineLicense:()=>{openedLicense=true}};
                 UI.renderCurrent();
-                document.querySelector('#pages [data-offline-license]').click();
-                check(openedLicense,'licensed Android home opens native license status');
+                check(!document.querySelector('#pages [data-offline-license]'),'licensed home has no license shortcut');
+                UI.openPage('settings');
+                document.querySelector('#settings-license [data-offline-license]').click();
+                check(openedLicense,'licensed Android settings open native license status');
+                check(!document.querySelector('#refreshLicenseBtn'),'offline settings hide server refresh');
                 delete window.NativeShell;
                 UI.renderCurrent();
-                check(!document.querySelector('#pages [data-offline-license]'),'web home hides native license status');
+                check(!document.querySelector('#pages [data-offline-license]')&&document.querySelector('#refreshLicenseBtn'),'web settings retain server license controls');
                 UI.openPage('quotations');Forms.open('quotation');
                 let more=document.querySelector('#modalBody details.commercial-more');
                 check(more&&!more.open,'quotation optional fields initially folded');

@@ -845,8 +845,6 @@ body.sidebar-auto .sidebar:not(:hover) .workspace-nav-section>summary{display:no
 #modalBody details.commercial-more>.form-grid{gap:12px}
 
 
-.portal-license{display:flex;justify-content:flex-end;margin:8px 0}
-.portal-license .btn{min-height:44px}
 @media(max-width:780px){
  .native-android .sidebar.open{scrollbar-gutter:auto}
  .native-android .sidebar #nav{touch-action:pan-y;scrollbar-width:none}
