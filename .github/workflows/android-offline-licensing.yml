@@ -29,10 +29,12 @@ jobs:
           ./gradlew :license-owner:assembleDebug
           if [ -s license-owner-public-key.txt ]; then
             export ELHAFEZ_LICENSE_PUBLIC_KEY="$(cat license-owner-public-key.txt)"
-            export ELHAFEZ_LICENSE_REQUIRED=true
-            export ELHAFEZ_APP_ID=com.elhafez.tourism.erp.licensed
-            ./gradlew :app:assembleDebug
+          else
+            export ELHAFEZ_LICENSE_PUBLIC_KEY="$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 | openssl pkey -pubout -outform DER | base64 -w0 | tr '+/' '_-' | tr -d '=')"
           fi
+          export ELHAFEZ_LICENSE_REQUIRED=true
+          export ELHAFEZ_APP_ID=com.elhafez.tourism.erp.licensed
+          ./gradlew :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: Elhafez-License-Manager
