@@ -1,5 +1,5 @@
 import { Accounting } from '../accounting/engine';
-import { Invoices } from '../accounting/invoices';
+import { invoiceBalancesAt } from './invoice-balances-at';
 import { Actions } from '../core/late-bindings';
 import { BranchScope } from '../commercial/product';
 import { sl } from '../core/runtime';
@@ -39,15 +39,14 @@ export function tourismReport(type: string, filters: ReportFilters): ReportResul
     AccessControl.require('invoices','view');
     const available = selected.filter(batch => batch.kind === 'visaOnly');
     const invoiceIds = new Set(available.flatMap(batch => [batch.salesInvoiceId,batch.supplierInvoiceId]).filter(Boolean));
-    const invoices = DB.data.invoices.filter(invoice => scope(invoice) && invoiceIds.has(invoice.id) &&
-      !['draft','void','cancelled'].includes(invoice.status));
+    const metrics = invoiceBalancesAt(filters.to,branch);
+    const invoices = DB.data.invoices.filter(invoice => scope(invoice) && invoiceIds.has(invoice.id) && metrics.has(invoice.id));
     const index = new Map(invoices.map(invoice => [invoice.id, invoice]));
-    const metrics = Invoices.listMetrics(invoices);
     const noteOwners = new Map(DB.data.invoiceAdjustments.map(note => [note.id,note.invoiceId]));
     const accounts = new Map(DB.data.accounts.map(account => [account.id,account]));
     const ledger = new Map<string,number>();
     const journals = new Map(DB.data.journals.map(row => [row.id,row]));
-    for (const line of Accounting.lines('','',{branchId:branch})) {
+    for (const line of Accounting.lines('',filters.to,{branchId:branch})) {
       const source = line.refType === 'reversal' ? journals.get(line.refId) : line;
       const owner = source?.refType === 'invoice' ? source.refId : source?.refType === 'invoice-adjustment' ? noteOwners.get(source.refId) : '';
       if (!index.has(owner) || !['expense','revenue'].includes(accounts.get(line.accountId)?.type)) continue;
@@ -79,7 +78,7 @@ export function tourismReport(type: string, filters: ReportFilters): ReportResul
         sale && purchase ? (ledger.get(sale.id)||0) + (ledger.get(purchase.id)||0) : 'غير متوفر']);
       links.push(sale?.id || '');
     }
-    const table = {title:'المجموعات المستقلة وحركة فواتيرها الحالية',
+    const table = {title:'المجموعات المستقلة وحركة فواتيرها حتى ' + filters.to,
       headers:['فاتورة البيع','المجموعة','الطرف','الأفراد','صادرة','عملة البيع','البيع الصافي','المحصل','متبقي العملاء','عملة التكلفة','التكلفة المفوترة','المسدد للوكيل','متبقي الوكيل','مجمل الربح ' + base],
       rows:details, links};
     return type === 'visaGroupFinance' ? {title:tourismReports.visaGroupFinance,summary:table} : {
@@ -119,7 +118,7 @@ export function tourismReport(type: string, filters: ReportFilters): ReportResul
       const costInvoice = invoices.get(item.supplierInvoiceId);
       const costRecorded = supplierBookings.has(item.bookingId) || (costInvoice?.kind === 'supplier' && !['draft', 'void', 'cancelled'].includes(costInvoice.status));
       const number = String(item.visaNo || '').trim();
-      const exceptions = [];
+      const exceptions: string[] = [];
       if (item.status === 'cancelled' || batch.status === 'cancelled') {
         if (posted || costRecorded) { cancelled++; exceptions.push('تحتاج مراجعة تسوية الإلغاء'); }
       } else if (item.status === 'issued') {

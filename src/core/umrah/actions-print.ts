@@ -1,4 +1,4 @@
-import { VisaOnly } from './visa-only';
+import { VisaOnlyView } from './visa-only-view';
 import { Currency } from '../../accounting/currency-periods';
 import { N, formatDate, formatDateTime, live, sl } from '../runtime';
 import { Store } from '../../ui/store-view';
@@ -71,7 +71,7 @@ const UmrahCore_Actions: any = {
         }
     } },
     controlProgram(id) { UmrahCore_State.controlProgram = id; UmrahCore_Forms.close(); UmrahCore_UI.openPage('control'); },
-    visaBatchOverview(id) { if (UmrahCore_Ops.scoped('visaBatches').some(x => x.id === id && x.kind === 'visaOnly')) return VisaOnly.overview(id); const v = UmrahCore_Ops.scoped('visaBatches').find(x => x.id === id), p = v && UmrahCore_Ops.program(v.programId); if (!v || !p)
+    visaBatchOverview(id) { if (UmrahCore_Ops.scoped('visaBatches').some(x => x.id === id && x.kind === 'visaOnly')) return VisaOnlyView.overview(id); const v = UmrahCore_Ops.scoped('visaBatches').find(x => x.id === id), p = v && UmrahCore_Ops.program(v.programId); if (!v || !p)
         return; const items = UmrahCore_Ops.scoped('visaItems').filter(x => x.batchId === id && x.active !== false); const body = `<div class="quick-actions mb-10"><span class="badge orange">${UmrahCore_esc(v.no)}</span><button type="button" class="btn soft" data-umrah-sync-visa-batch="${UmrahCore_esc(v.id)}">إضافة المسافرين الجدد</button><button type="button" class="btn ghost" data-visa-print="${UmrahCore_esc(p.id)}">طباعة كشف التأشيرات</button></div><div class="table-wrap"><table class="table"><thead><tr><th>المسافر</th><th>الجواز</th><th>الحالة</th><th>رقم التأشيرة</th><th>الإجراء</th></tr></thead><tbody>${items.map(x => { const t = UmrahCore_Ops.traveler(x.travelerId); return `<tr><td><b>${UmrahCore_esc(t?.nameAr || t?.no || '-')}</b></td><td>${UmrahCore_esc(t?.passportNo || '-')}</td><td><span class="badge ${x.status === 'issued' ? 'green' : x.status === 'rejected' ? 'red' : 'orange'}">${UmrahCore_visaStatusLabel(x.status)}</span></td><td>${UmrahCore_esc(x.visaNo || '-')}</td><td><div class="quick-actions"><button type="button" class="btn small ghost" data-umrah-visa-next="${UmrahCore_esc(x.id)}">المرحلة التالية</button><button type="button" class="btn small success" data-umrah-visa-issue="${UmrahCore_esc(x.id)}">إصدار</button></div></td></tr>`; }).join('')}</tbody></table></div>`; UmrahCore_Forms.view(`دفعة التأشيرات ${v.no}`, p.name, body); },
     syncVisaBatch(id) { return this.commit('syncVisaBatch', () => { UmrahCore_Bridge.require('umrah.visas', 'edit'); const v = UmrahCore_Ops.scoped('visaBatches').find(x => x.id === id); if (!v)
         throw new Error('دفعة التأشيرات غير موجودة'); return UmrahCore_Ops.syncVisaBatchTravelers(v.programId, id); }, n => n ? `تمت إضافة ${n} مسافر جديد إلى الدفعة` : 'لا يوجد مسافرون جدد غير مضافين', () => { UmrahCore_Forms.close(); this.visaBatchOverview(id); }); },

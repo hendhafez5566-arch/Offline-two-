@@ -1,3 +1,5 @@
+import { Currency } from '../accounting/currency-periods';
+import { invoiceBalancesAt } from './invoice-balances-at';
 import { travelRegister, travelRegisters } from './travel-registers';
 import { tourismReport, tourismReports } from './tourism-report-data';
 import { Accounting } from '../accounting/engine';
@@ -15,7 +17,7 @@ export type ReportTable = { title: string; headers: string[]; rows: ReportCell[]
 export type ReportResult = { title: string; summary: ReportTable; detail?: ReportTable };
 export type ReportFilters = { from: string; to: string; currency: string; programId?: string; seasonId?: string; providerId?: string; party?: string; sort?: string; externalStatement?: { reference:string; currency:string; debit:number; credit:number }[] };
 
-export const professionalReports = {
+export const professionalReports: Record<string,string> = {
   ...tourismReports,
   ...travelRegisters,
   serviceProfit: 'ربحية الخدمات',
@@ -55,7 +57,28 @@ export function shiftReportDate(date: string, days: number) {
   return value.toISOString().slice(0, 10);
 }
 
-function movements(from: string, to: string) {
+interface ReportLedgerLine {
+  accountId: string;
+  journalId: string;
+  journalNo: string;
+  refId: string;
+  refType: string;
+  costCenterId: string;
+  partyId: string;
+  partyType: string;
+  date: string;
+  memo: string;
+  currency: string;
+  debit: number;
+  credit: number;
+  baseDebit: number;
+  baseCredit: number;
+  baseOnly?: boolean;
+  taxId?: string;
+  taxDirection?: string;
+}
+
+function movements(from: string, to: string): ReportLedgerLine[] {
   return Accounting.lines(from, to, { branchId: BranchScope.currentId() });
 }
 
@@ -106,7 +129,7 @@ function treasuryMovements({from,to,currency}: ReportFilters): ReportResult {
   return {title,summary:{title:'إجماليات الحركة',headers:['العملة','وارد','صادر','الصافي'],
     rows:[...totals].map(([code,[debit,credit]]) => [code,debit,credit,Money.round(debit-credit,code)])},
     detail:{title,headers:['التاريخ','القيد','الخزنة / البنك','العملة','وارد','صادر'],
-      rows:lines.map(line => [line.date,line.journalNo,names.get(line.accountId),line.currency,line.debit,line.credit])}};
+      rows:lines.map(line => [line.date,line.journalNo,names.get(line.accountId) || '—',line.currency,line.debit,line.credit])}};
 }
 
 function trial({ from, to }: ReportFilters): ReportResult {
@@ -140,51 +163,15 @@ function aging(kind: 'customer' | 'supplier', { to, currency, party }: ReportFil
   if (kind === 'supplier') AccessControl.requireCosts();
   const title = kind === 'supplier' ? professionalReports.apAging : professionalReports.arAging;
   const [partyType,partyId] = (party || '').split('|');
-  const activeReferences = new Map<string, number>();
-  const visited = new Set<string>();
-  for (const line of originalReferences(movements('', to))) {
-    if (visited.has(line.journalId)) continue;
-    visited.add(line.journalId);
-    const key = line.sourceType + '|' + line.sourceId;
-    const factor = line.refType === 'reversal' ? -1 : 1;
-    activeReferences.set(key, (activeReferences.get(key) || 0) + factor);
-  }
-  const adjustments = new Map<string, number>();
-  const applied = new Map<string, number>();
-  const add = (map: Map<string, number>, id: string, amount: number) => map.set(id, (map.get(id) || 0) + amount);
-  const effective = (type: string, id: string) => (activeReferences.get(type + '|' + id) || 0) > 0;
-  for (const [type, records, field] of [
-    ['receipt', DB.data.receipts, 'allocations'],
-    ['payment', DB.data.payments, 'allocations'],
-    ['party-netting', DB.data.partyNettings, 'invoiceAllocations'],
-    ['customer-settlement', DB.data.customerSettlements, 'invoiceAllocations'],
-  ] as const) {
-    for (const record of records || []) {
-      if (record.date > to) continue;
-      // Advances attached to an older voucher are posted as a separate settlement.
-      for (const allocation of record[field] || []) {
-        const appliedType = type === 'payment' ? 'payment-advance-apply' : 'receipt-advance-apply';
-        const active = allocation.source === 'advance'
-          ? (!allocation.appliedAt || allocation.appliedAt <= to) && effective(appliedType, record.id)
-          : effective(type, record.id);
-        if (active) add(applied, allocation.invoiceId, Number(allocation.invoiceAmount) || 0);
-      }
-    }
-  }
-  for (const adjustment of DB.data.invoiceAdjustments) {
-    if (adjustment.date > to || !effective('invoice-adjustment', adjustment.id)) continue;
-    add(adjustments, adjustment.invoiceId, Number(adjustment.effect) || 0);
-    add(applied, adjustment.invoiceId, -(Number(adjustment.advanceEffect) || 0));
-  }
+  const balances = invoiceBalancesAt(to,BranchScope.currentId());
   const groups = new Map<string, number[]>();
   const rows: ReportCell[][] = [];
   const links: string[] = [];
   for (const invoice of DB.data.invoices) {
     if (partyId && (invoice.partyId !== partyId || (invoice.partyType || kind) !== partyType)) continue;
-    if (invoice.kind !== kind || invoice.date > to || (currency && currency !== invoice.currency) || !effective('invoice', invoice.id)) continue;
-    const net = Money.round(Math.max(0, Invoices.total(invoice) + (adjustments.get(invoice.id) || 0)), invoice.currency);
-    const paid = Money.round(Math.max(0, applied.get(invoice.id) || 0), invoice.currency);
-    const outstanding = Money.round(Math.max(0, net - paid), invoice.currency);
+    const balance = balances.get(invoice.id);
+    if (invoice.kind !== kind || (currency && currency !== invoice.currency) || !balance) continue;
+    const {net,allocated:paid,remaining:outstanding} = balance;
     const due = invoice.dueDate || invoice.date;
     const days = Math.round((Date.parse(to) - Date.parse(due)) / 86400000);
     const band = days <= 0 ? 0 : days <= 30 ? 1 : days <= 60 ? 2 : days <= 90 ? 3 : 4;
@@ -225,8 +212,8 @@ function dailyClosing({ to, currency }: ReportFilters): ReportResult {
     return [t.name, t.currency, opening, net('receipt', 1), net('payment', -1), net('transfer', 1), opening + change, count?.actual ?? 'لم يتم الجرد', count?.diff ?? '—'];
   });
   const branch = BranchScope.currentId();
-  const inScope = record => !branch || !record.branchId || record.branchId === branch;
-  const dayDocuments = (records) => records.filter(record => inScope(record) && record.date === to && (!currency || record.currency === currency));
+  const inScope = (record: {branchId?:string}) => !branch || !record.branchId || record.branchId === branch;
+  const dayDocuments = <T extends {branchId?:string;date:string;currency?:string}>(records: T[]) => records.filter(record => inScope(record) && record.date === to && (!currency || record.currency === currency));
   const invoices = dayDocuments(DB.data.invoices);
   const receipts = dayDocuments(DB.data.receipts);
   const payments = dayDocuments(DB.data.payments);
@@ -331,7 +318,7 @@ function accountingStatement(type: string, { from, to }: ReportFilters): ReportR
       entries.set(line.journalId,journal);
       return [line.journalNo,line.date,line.accountId,accounts.get(line.accountId)?.name || '—',line.memo,line.baseDebit,line.baseCredit];
     });
-    const [debit,credit] = dated.reduce(([d,c],line) => [d + line.baseDebit,c + line.baseCredit],[0,0]);
+    const [debit,credit] = dated.reduce<[number,number]>(([d,c],line) => [d + line.baseDebit,c + line.baseCredit],[0,0]);
     return {title,summary:{title:'حركة الفترة — ' + base,headers:['عدد القيود','إجمالي المدين','إجمالي الدائن'],rows:[[entries.size,debit,credit]]},
       detail:{title,headers:type === 'gl' ? ['القيد','التاريخ','الكود','الحساب','البيان','مدين','دائن'] : ['القيد','التاريخ','البيان','مدين','دائن'],
         rows:type === 'gl' ? detail : [...entries.values()]}};
@@ -383,7 +370,7 @@ function saudiAgent({ from, to, currency, providerId, externalStatement }: Repor
   const journal = originalReferences(movements('', to)).filter(line => line.partyType === 'supplier' && line.partyId === providerId
     && ['1400','2100'].includes(line.accountId) && !line.baseOnly && (!currency || line.currency === currency));
   journal.sort((a,b) => a.date.localeCompare(b.date) || a.journalNo.localeCompare(b.journalNo));
-  const referenceLabels = {invoice:'فاتورة مورد', payment:'سند صرف', 'invoice-adjustment':'إشعار فاتورة', 'payment-advance-apply':'تسوية مقدم', 'treasury-transfer':'تحويل'};
+  const referenceLabels: Record<string,string> = {invoice:'فاتورة مورد', payment:'سند صرف', 'invoice-adjustment':'إشعار فاتورة', 'payment-advance-apply':'تسوية مقدم', 'treasury-transfer':'تحويل'};
   for (const line of journal) {
     const state = totals.get(line.currency) || {opening:0,debit:0,credit:0,advance:0};
     const before = from && line.date < from;
@@ -472,8 +459,8 @@ function invoiceActivity(type: string, { from, to }: ReportFilters): ReportResul
     details.set(invoiceId, record);
   }
   const parties = new Map<string, [number, number]>();
-  const rows = [];
-  const links = [];
+  const rows: ReportCell[][] = [];
+  const links: string[] = [];
   for (const [id, detail] of details) {
     const invoice = invoices.get(id);
     const total = parties.get(invoice.partyId) || [0, 0];
@@ -493,7 +480,7 @@ function invoiceActivity(type: string, { from, to }: ReportFilters): ReportResul
 }
 
 function ledgerActivity(type: string, { from, to, currency }: ReportFilters): ReportResult {
-  const access = { expenses:'expenses', commissions:'commissions', collections:'receipts', payments:'payments', fx:'reports', taxDetail:'reports' };
+  const access: Record<string,string> = { expenses:'expenses', commissions:'commissions', collections:'receipts', payments:'payments', fx:'reports', taxDetail:'reports' };
   AccessControl.require(access[type], 'view');
   if (['taxDetail','expenses','fx'].includes(type)) AccessControl.requireCosts();
   const accounts = new Map(DB.data.accounts.map(account => [account.id, account]));
@@ -559,6 +546,22 @@ function seasonPerformance({ from, to, programId, seasonId, sort }: ReportFilter
   for (const batch of DB.data.umrahVisaBatches) {
     if (ids.has(batch.programId) && batch.status !== 'cancelled') batches.set(batch.programId, (batches.get(batch.programId) || 0) + 1);
   }
+  const balances = invoiceBalancesAt(to,branch);
+  const bookingPrograms = new Map(DB.data.umrahBookings.filter(booking => ids.has(booking.programId) && booking.hostInvoiceId)
+    .map(booking => [booking.hostInvoiceId,booking.programId]));
+  const invoices = DB.data.invoices.flatMap(invoice => {
+    const program = invoice.programId || bookingPrograms.get(invoice.id);
+    const balance = balances.get(invoice.id);
+    return program && ids.has(program) && balance ? [{ invoice,program,balance }] : [];
+  });
+  const debt = new Map<string,number>();
+  const missingRates = new Set<string>();
+  for (const {invoice,program,balance} of invoices) {
+    if (invoice.kind !== 'customer' || balance.remaining <= EPS) continue;
+    const rate = Currency.rate(invoice.currency,to);
+    if (rate > 0) debt.set(program,(debt.get(program) || 0) + balance.remaining * rate);
+    else missingRates.add(program);
+  }
   const rows = programs.map(program => {
     const actual = centers.get(program.costCenterId);
     const booked = occupancy.get(program.id) || 0;
@@ -574,17 +577,34 @@ function seasonPerformance({ from, to, programId, seasonId, sort }: ReportFilter
     return [program.no, program.name, program.departureDate || '—', program.returnDate || '—', batches.get(program.id) || 0,
       booked, capacity || '—', capacity ? Math.max(0, capacity-booked) : '—', capacity ? booked/capacity*100 : '—',
       actual?.revenue ?? '—', actual?.cost ?? '—', actual ? actual.revenue-actual.cost : '—', actual?.overhead ?? '—', net ?? '—',
-      actual?.revenue ? net/actual.revenue*100 : '—', expected, net == null ? 'غير متوفر' : net < -EPS ? 'خسارة' : net > EPS ? 'ربح' : 'متعادل'];
+      actual?.revenue && net != null ? net/actual.revenue*100 : '—', expected, net == null ? 'غير متوفر' : net < -EPS ? 'خسارة' : net > EPS ? 'ربح' : 'متعادل'];
   });
-  rows.sort((a,b) => sort === 'profit' ? (typeof b[13] === 'number' ? b[13] : -Infinity) - (typeof a[13] === 'number' ? a[13] : -Infinity)
-    : String(a[2]).localeCompare(String(b[2])));
-  return {
-    title: professionalReports.seasonPerformance,
-    summary: { title: 'الأرباح المثبتة عن الفترة والإشغال الحالي — ' + DB.data.settings.baseCurrency,
-      headers: ['البرنامج','الاسم','السفر','العودة','دفعات التأشيرات','المحجوز','السعة','المتاح','الإشغال %',
-        'الإيراد','التكلفة المباشرة','مجمل الربح','مصروفات مرتبطة','صافي الربح','هامش %','الربح المتوقع','الحالة'],
-      rows },
-  };
+  rows.forEach((row,index) => {
+    const id = programs[index].id;
+    row.push(missingRates.has(id) ? 'سعر صرف غير متاح' : Money.round(debt.get(id) || 0,DB.data.settings.baseCurrency));
+  });
+  rows.sort((a,b) => {
+    const column = sort === 'debt' ? 17 : sort === 'profit' ? 13 : -1;
+    if (column < 0) return String(a[2]).localeCompare(String(b[2]));
+    const av = a[column], bv = b[column];
+    return (typeof bv === 'number' ? bv : -Number.MAX_VALUE) - (typeof av === 'number' ? av : -Number.MAX_VALUE);
+  });
+  const title = professionalReports.seasonPerformance;
+  const headers = ['البرنامج','الاسم','السفر','العودة','دفعات التأشيرات','المحجوز','السعة','المتاح','الإشغال %',
+    'الإيراد','التكلفة المباشرة','مجمل الربح','مصروفات مرتبطة','صافي الربح','هامش %','الربح المتوقع','الحالة','مديونية العملاء'];
+  if (programId) {
+    const details = invoices.map(({invoice,balance}) => [invoice.no,invoice.kind==='supplier'?'مورد':'مبيعات',
+      Actions.partyName(invoice.kind === 'supplier' ? 'supplier' : invoice.partyType || 'customer',invoice.partyId),
+      invoice.date,invoice.currency,balance.net,balance.allocated,balance.remaining]);
+    return {title,summary:{title:'نتيجة الفترة وإشغال البرنامج الحالي — ' + DB.data.settings.baseCurrency,headers,rows},
+      detail:{title:'الفواتير والتحصيلات والمستحقات حتى '+to,headers:['الفاتورة','النوع','الطرف','التاريخ','العملة','الصافي','المسدد','المتبقي'],
+        rows:details,links:invoices.map(({invoice}) => invoice.id)}};
+  }
+  const sums = [5,9,10,13].map(column => rows.reduce((sum,row) => sum + (typeof row[column] === 'number' ? Number(row[column]) : 0),0));
+  return {title,summary:{title:'إجماليات النتائج المثبتة — ' + DB.data.settings.baseCurrency,
+    headers:['عدد البرامج','المحجوز','الإيراد','التكلفة المباشرة','صافي الربح'],rows:[[rows.length,...sums]]},
+    detail:{title:'النتائج المثبتة والإشغال الحالي — المديونية بأسعار تقرير '+to,headers,rows}};
+
 }
 
 function serviceLedger({ from, to }: ReportFilters): ReportResult {
@@ -608,8 +628,8 @@ function serviceLedger({ from, to }: ReportFilters): ReportResult {
     sums.set(serviceId, entry);
   }
   const groups = new Map<string, ReportCell[]>();
-  const rows = [];
-  const links = [];
+  const rows: ReportCell[][] = [];
+  const links: string[] = [];
   for (const service of DB.data.services) {
     if (branch && service.branchId && branch !== service.branchId) continue;
     const entry = sums.get(service.id);
@@ -643,12 +663,14 @@ function managerExceptions(filters: ReportFilters): ReportResult {
   const links: string[] = [];
   for (const kind of ['customer', 'supplier'] as const) {
     const report = aging(kind, { ...filters, currency: '' });
-    report.detail.rows.forEach((row, index) => {
+    const detail = report.detail;
+    if (!detail) continue;
+    detail.rows.forEach((row, index) => {
       const [invoice, party, due, currency, , , outstanding, days] = row;
       if (kind === 'customer' && Number(days) <= 0) return;
       if (kind === 'supplier' && (String(due) < filters.to || String(due) > shiftReportDate(filters.to, 7))) return;
       rows.push([invoice, kind === 'customer' ? 'مديونية متأخرة' : 'استحقاق مورد قريب', party, due, currency, outstanding]);
-      links.push(report.detail.links[index]);
+      links.push(detail.links?.[index] || '');
     });
   }
   const branch = BranchScope.currentId();
@@ -671,7 +693,7 @@ function staffActivity({ from, to }: ReportFilters): ReportResult {
   AccessControl.require('activity', 'view');
   AccessControl.requireCosts();
   const branch = BranchScope.currentId();
-  const rows = [];
+  const rows: ReportCell[][] = [];
   const summary = new Map<string, number[]>();
   for (const event of DB.data.auditLog || []) {
     if (branch && event.branchId && event.branchId !== branch) continue;
@@ -690,7 +712,7 @@ function staffActivity({ from, to }: ReportFilters): ReportResult {
     if (['update','edit'].includes(action)) counts[5]++;
     if (['cancel','void','reverse'].includes(action)) counts[6]++;
     summary.set(user, counts);
-    rows.push([timestamp, user, sl(action), sl(type), event.entityNo || event.targetNo || event.entityId || '—', (event.changes || []).map(change => `${change.label}: ${change.before ?? '—'} ← ${change.after ?? '—'}`).join('، ') || '—']);
+    rows.push([timestamp, user, sl(action), sl(type), event.entityNo || event.targetNo || event.entityId || '—', (event.changes || []).map((change: {label:string;before?:unknown;after?:unknown}) => `${change.label}: ${change.before ?? '—'} ← ${change.after ?? '—'}`).join('، ') || '—']);
   }
   return {
     title: professionalReports.staffActivity,

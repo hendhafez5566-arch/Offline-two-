@@ -98,7 +98,7 @@ export function travelRegister(type: keyof typeof travelRegisters, { from, to, p
     case 'busRegister':
       return table(['البرنامج','المسار','التاريخ','الحافلة','المسافر'],DB.data.umrahBusRuns
         .filter(row => scoped(row) && program(row) && range(row.date))
-        .flatMap(row => (row.travelerIds?.length ? row.travelerIds : ['']).map(id =>
+        .flatMap(row => (row.travelerIds?.length ? row.travelerIds : ['']).map((id: string) =>
           [programName(row.programId),row.route || blank,row.date,row.vehicleNo || blank,byTraveler.get(id)?.nameAr || blank])));
   }
 }

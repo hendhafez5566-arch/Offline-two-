@@ -22,9 +22,10 @@ import { UmrahCore_Ops } from './src/core/umrah/operations';
 import { professionalReports } from './src/reports/professional-data';
 import { professionalReport } from './src/reports/professional-data';
 import { VisaOnly } from './src/core/umrah/visa-only';
+import { VisaOnlyView } from './src/core/umrah/visa-only-view';
 import { UmrahCore_DB } from './src/core/umrah/data';
 import { openProfessionalReport } from './src/ui/professional-report-dialog';
-Object.assign(window, { fixture: { DB, Accounting, Invoices, Transactions, Auth, Backup, Currency, professionalReport, openProfessionalReport, VisaOnly, UmrahCore_DB, UmrahCore_Ops, Security, professionalReports } });
+Object.assign(window, { fixture: { DB, Accounting, Invoices, Transactions, Auth, Backup, Currency, professionalReport, openProfessionalReport, VisaOnly, VisaOnlyView, UmrahCore_DB, UmrahCore_Ops, Security, professionalReports } });
 """
 
 with tempfile.TemporaryDirectory() as directory:
@@ -111,7 +112,9 @@ with tempfile.TemporaryDirectory() as directory:
           let blocked = false;
           try { VisaOnly.draftInvoice(first.id); } catch { blocked = true; }
           VisaOnly.update(first.id, [{name:'معتمر 0-0',passport:'000-0',visa:'000123456789012345',mofa:'000987',sale:'',cost:'',reference:''}]);
-          const groupsFinance = professionalReport('visaGroupFinance',{from:'2026-03-01',to:'2026-03-31',currency:''});
+          const previousGroups = professionalReport('visaGroupFinance',{from:'2026-03-01',to:'2026-03-31',currency:''});
+          if (cost.date > '2026-03-31' && previousGroups.summary.rows.find(row => row[1]===first.no)[6] !== 'غير مثبت') throw Error('Future invoice found in historical group finance');
+          const groupsFinance = professionalReport('visaGroupFinance',{from:'2026-03-01',to:cost.date,currency:''});
           const report = professionalReport('visaReconciliation', {from:'2026-03-01',to:'2026-03-31',currency:''});
           return {first:first.id, blocked, groupSizes:groups.map(g => DB.data.umrahVisaItems.filter(x => x.batchId===g.id).length),
             sale:Invoices.total(sales), cost:Invoices.total(cost), currency:cost.currency,
@@ -131,7 +134,7 @@ with tempfile.TemporaryDirectory() as directory:
         work.active.append(["تعارض 2", "P0003", "002200", "002"])
         path = Path(directory) / "visas.xlsx"
         work.save(path)
-        page.evaluate("id => fixture.VisaOnly.open(id)", visa["first"])
+        page.evaluate("id => fixture.VisaOnlyView.open(id)", visa["first"])
         page.locator("[data-visa-only-file]").set_input_files(path)
         page.get_by_text("جديد 0 · تحديث 1 · مستبعد 2").wait_for()
         page.locator("#modalForm button[type=submit]").click()
@@ -324,9 +327,14 @@ with tempfile.TemporaryDirectory() as directory:
           if (!DB.data.invoices.some(inv => inv.id === invoiceId && inv.status !== 'draft')) throw Error('Original invoice missing');
           return Backup.build('backup',{sourceData:DB.data});
         }""", old_backup)
-        old.reload()
-        old.wait_for_function("window.oldFixture?.DB?.data")
-        returned = old.evaluate("""async ({backup,id}) => {
+        rollback = browser.new_page(service_workers="block")
+        rollback.route("https://elhafez.test/**", lambda route: route.fulfill(
+            path=ROOT / "dist/index.html", content_type="text/html"
+        ) if route.request.url.endswith("/index.html") else route.abort())
+        rollback.route("**/app.js*", lambda route: route.fulfill(body=old_bundle, content_type="text/javascript"))
+        rollback.goto("https://elhafez.test/index.html")
+        rollback.wait_for_function("window.oldFixture?.DB?.data")
+        returned = rollback.evaluate("""async ({backup,id}) => {
           const {Backup,DB} = oldFixture;
           const file = new File([JSON.stringify(backup)], 'upgraded.json', {type:'application/json'});
           const parsed = await Backup.read(file);

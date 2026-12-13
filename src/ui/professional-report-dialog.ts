@@ -1,6 +1,6 @@
 import { travelRegisters } from '../reports/travel-registers';
 import { CommercialData } from '../commercial/data-exchange';
-import { DB } from '../persistence/browser-store';
+import { Store } from './store-view';
 import { BranchScope } from '../commercial/product';
 import { Currency } from '../accounting/currency-periods';
 import { esc, fmt, icon, today, toast } from '../core/runtime';
@@ -62,14 +62,14 @@ export function openProfessionalReport(type: string) {
     <label class="field">من<input type="date" name="from" value="${dateRange('month', day)[0]}"></label>`}
     <label class="field">${type === 'dailyClosing' ? 'يوم الإغلاق' : 'حتى تاريخ'}<input type="date" name="to" required value="${day}"></label>
     ${hasCurrency ? `<label class="field">العملة<select name="currency"><option value="">كل العملات</option>${Currency.active().map(c => `<option value="${esc(c.code)}">${esc(c.code)}</option>`).join('')}</select></label>` : ''}
-    ${type === 'apAging' ? `<label class="field">المورد<select name="party"><option value="">كل الموردين</option>${recordOptions(DB.data.suppliers,'supplier|')}</select></label>` : ''}
+    ${type === 'apAging' ? `<label class="field">المورد<select name="party"><option value="">كل الموردين</option>${recordOptions(Store.get('suppliers'),'supplier|')}</select></label>` : ''}
     ${type === 'arAging' ? `<label class="field">العميل أو المندوب<select name="party"><option value="">كل الأطراف</option>
-      <optgroup label="العملاء">${recordOptions(DB.data.customers,'customer|')}</optgroup><optgroup label="المندوبون">${recordOptions(DB.data.agents,'agent|')}</optgroup></select></label>` : ''}
-    ${type === 'saudiAgent' ? `<label class="field full">الوكيل السعودي<select name="providerId" required><option value="">اختر الوكيل من الموردين</option>${recordOptions(DB.data.suppliers)}</select></label><label class="field full">كشف خارجي للمطابقة (اختياري)<input type="file" name="externalStatement" accept=".xlsx"><small>المرجع، العملة، مدين، دائن بحسب كشف الوكيل</small></label>` : ''}
-    ${['seasonPerformance','programProfitability'].includes(type) ? `<label class="field">الموسم<select name="seasonId"><option value="">كل المواسم</option>${recordOptions(DB.data.umrahSeasons)}</select></label>
-    <label class="field">البرنامج<select name="programId"><option value="">كل البرامج</option>${recordOptions(DB.data.umrahPrograms)}</select></label>
-    <label class="field">الترتيب<select name="sort"><option value="date">تاريخ السفر</option><option value="profit">الأعلى ربحًا</option></select></label>` : ''}
-    ${Object.prototype.hasOwnProperty.call(travelRegisters,type) ? `<label class="field">البرنامج<select name="programId"><option value="">كل البرامج</option>${recordOptions(DB.data.umrahPrograms)}</select></label>` : ''}
+      <optgroup label="العملاء">${recordOptions(Store.get('customers'),'customer|')}</optgroup><optgroup label="المندوبون">${recordOptions(Store.get('agents'),'agent|')}</optgroup></select></label>` : ''}
+    ${type === 'saudiAgent' ? `<label class="field full">الوكيل السعودي<select name="providerId" required><option value="">اختر الوكيل من الموردين</option>${recordOptions(Store.get('suppliers'))}</select></label><label class="field full">كشف خارجي للمطابقة (اختياري)<input type="file" name="externalStatement" accept=".xlsx"><small>المرجع، العملة، مدين، دائن بحسب كشف الوكيل</small></label>` : ''}
+    ${['seasonPerformance','programProfitability'].includes(type) ? `<label class="field">الموسم<select name="seasonId"><option value="">كل المواسم</option>${recordOptions(Store.get('umrahSeasons'))}</select></label>
+    <label class="field">البرنامج<select name="programId"><option value="">كل البرامج</option>${recordOptions(Store.get('umrahPrograms'))}</select></label>
+    <label class="field">الترتيب<select name="sort"><option value="date">تاريخ السفر</option><option value="profit">الأعلى ربحًا</option><option value="debt">الأعلى مديونية</option></select></label>` : ''}
+    ${Object.prototype.hasOwnProperty.call(travelRegisters,type) ? `<label class="field">البرنامج<select name="programId"><option value="">كل البرامج</option>${recordOptions(Store.get('umrahPrograms'))}</select></label>` : ''}
     <label class="field">العرض<select name="detail"><option value="yes">الملخص والتفاصيل</option><option value="no">ملخص إداري</option></select></label>
     <label class="field">الطباعة<select name="ink"><option value="color">ملونة</option><option value="economy">اقتصادية</option></select></label>
     <button type="reset" class="btn ghost">إعادة ضبط الفلاتر</button></div>`;
@@ -134,10 +134,10 @@ export function openProfessionalReport(type: string) {
           } catch (error) { toast(error.message, 'error'); }
         });
         for (const button of preview.querySelectorAll<HTMLButtonElement>('[data-report-invoice]')) {
-          button.onclick = () => {
-            try { Print.invoice(button.dataset.reportInvoice); }
+          button.addEventListener('click', () => {
+            try { validate(); Print.invoice(button.dataset.reportInvoice); }
             catch (error) { toast(error.message, 'error'); }
-          };
+          });
         }
       };
       UI.closeModal(true);
