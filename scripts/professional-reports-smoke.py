@@ -14,13 +14,15 @@ import './src/main';
 import { DB } from './src/persistence/browser-store';
 import { Accounting } from './src/accounting/engine';
 import { Invoices } from './src/accounting/invoices';
+import { Currency } from './src/accounting/currency-periods';
 import { Transactions } from './src/accounting/transactions';
+import { Backup } from './src/documents/attachments-backup';
 import { Auth } from './src/security/auth';
 import { professionalReport } from './src/reports/professional-data';
 import { VisaOnly } from './src/core/umrah/visa-only';
 import { UmrahCore_DB } from './src/core/umrah/data';
 import { openProfessionalReport } from './src/ui/professional-report-dialog';
-Object.assign(window, { fixture: { DB, Accounting, Invoices, Transactions, Auth, professionalReport, openProfessionalReport, VisaOnly, UmrahCore_DB } });
+Object.assign(window, { fixture: { DB, Accounting, Invoices, Transactions, Auth, Backup, Currency, professionalReport, openProfessionalReport, VisaOnly, UmrahCore_DB } });
 """
 
 with tempfile.TemporaryDirectory() as directory:
@@ -79,7 +81,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert values["executive"][0][1] == 1000, values
 
         visa = page.evaluate("""() => {
-          const { DB, Invoices, Transactions, VisaOnly, UmrahCore_DB, professionalReport } = fixture;
+          const { DB, Invoices, Transactions, Currency, VisaOnly, UmrahCore_DB, professionalReport } = fixture;
           UmrahCore_DB.load();
           const supplier = Transactions.addSupplier({name:'وكيل تجريبي', currency:'SAR'});
           const customer = DB.data.customers.at(-1);
@@ -99,17 +101,24 @@ with tempfile.TemporaryDirectory() as directory:
           const sales = VisaOnly.draftInvoice(first.id);
           const cost = VisaOnly.draftInvoice(first.id,true);
           Invoices.post(sales);
+          Currency.setRate('SAR', 13.25, cost.date, 'qa');
+          Invoices.post(cost);
+          const supplierResult = professionalReport('saudiAgent', {from:'2026-01-01',to:cost.date,currency:'SAR',providerId:supplier.id});
+          const external = professionalReport('saudiAgent', {from:'2026-01-01',to:cost.date,currency:'SAR',providerId:supplier.id,
+            externalStatement:[{reference:cost.no,currency:'SAR',debit:2000,credit:0}]});
           let blocked = false;
           try { VisaOnly.draftInvoice(first.id); } catch { blocked = true; }
           VisaOnly.update(first.id, [{name:'معتمر 0-0',passport:'000-0',visa:'000123456789012345',mofa:'000987',sale:'',cost:'',reference:''}]);
           const report = professionalReport('visaReconciliation', {from:'2026-03-01',to:'2026-03-31',currency:''});
           return {first:first.id, blocked, groupSizes:groups.map(g => DB.data.umrahVisaItems.filter(x => x.batchId===g.id).length),
             sale:Invoices.total(sales), cost:Invoices.total(cost), currency:cost.currency,
-            summary:report.summary.rows[0]};
+            summary:report.summary.rows[0], supplier:supplierResult.summary.rows[0], external:external.summary.rows[0]};
         }""")
         assert visa["groupSizes"] == [20, 30, 15], visa
         assert visa["blocked"] and visa["sale"] == 20190 and visa["cost"] == 2000 and visa["currency"] == "SAR", visa
-        assert visa["summary"][:3] == [1, 1, 0], visa
+        assert visa["summary"][:4] == [1, 1, 0, 0], visa
+        assert visa["supplier"] == ["SAR", 0, 0, 2000, 2000, 0], visa
+        assert visa["external"] == [1, 1, 0], visa
 
         work = Workbook()
         work.active.append(["name", "passport number", "visa number", "mofa number"])
@@ -135,13 +144,70 @@ with tempfile.TemporaryDirectory() as directory:
         assert workbook["الملخص"]["D2"].data_type == "n"
         assert workbook["التفاصيل"]["E2"].value == 1000
 
+        screenshots = os.environ.get("ELHAFEZ_REPORT_QA_DIR")
+        if screenshots:
+            page.screenshot(path=Path(screenshots) / "report-mobile.png")
         page.set_viewport_size({"width": 1440, "height": 900})
         payload = page.evaluate("async () => (await window.Print.printPayload()).html")
         print_page = browser.new_page()
         print_page.set_content(payload)
         assert print_page.locator("table thead").count() == 2
         assert "تصدير Excel" not in print_page.locator("body").inner_text()
-        assert print_page.pdf(format="A4").startswith(b"%PDF")
+        pdf = print_page.pdf(format="A4")
+        assert pdf.startswith(b"%PDF")
+        if screenshots:
+            page.screenshot(path=Path(screenshots) / "report-desktop.png")
+            (Path(screenshots) / "report-portrait.pdf").write_bytes(pdf)
+        landscape_payload = page.evaluate("""async () => {
+          fixture.DB.data.settings.printOrientation = 'landscape';
+          return (await window.Print.printPayload()).html;
+        }""")
+        print_page.set_content(landscape_payload)
+        print_page.evaluate("""() => {
+          const body = document.querySelectorAll("tbody")[1];
+          const row = body.firstElementChild;
+          for (let i = 0; i < 999; i++) body.append(row.cloneNode(true));
+        }""")
+        landscape = print_page.pdf(format="A4", landscape=True, prefer_css_page_size=True)
+        assert landscape.startswith(b"%PDF") and len(landscape) > len(pdf) * 2
+        if screenshots:
+            (Path(screenshots) / "report-landscape-1000.pdf").write_bytes(landscape)
+        baseline = subprocess.check_output(["git", "show", "a2b7b5e:dist/app.js"], cwd=ROOT)
+        old_bundle = baseline + b"\n;globalThis.oldFixture={DB,Auth,Invoices,Transactions,Backup};"
+        old = browser.new_page(service_workers="block")
+        old.route("http://elhafez.test/**", lambda route: route.fulfill(
+            path=ROOT / "dist/index.html", content_type="text/html"
+        ) if route.request.url.endswith("/index.html") else route.abort())
+        old.route("**/app.js*", lambda route: route.fulfill(body=old_bundle, content_type="text/javascript"))
+        old.goto("http://elhafez.test/index.html")
+        old.wait_for_function("window.oldFixture?.DB?.data")
+        old_backup = old.evaluate("""async () => {
+          const {DB,Auth,Invoices,Transactions,Backup} = oldFixture;
+          DB.data.meta.setupComplete = true;
+          Auth.user = {id:'old-qa',name:'QA قديم',role:'admin',active:true,permissions:{all:true}};
+          DB.data.users = [Auth.user];
+          const customer = Transactions.addCustomer({name:'عميل نسخة قديمة', type:'individual'});
+          const invoice = Invoices.create({kind:'customer', partyId:customer.id, partyType:'customer',
+            currency:'EGP', date:'2026-03-01', dueDate:'2026-04-01', status:'draft',
+            lines:[{description:'بيانات استعادة اختبارية',qty:1,price:1250,taxId:'TAX0',accountId:'4200'}]});
+          Invoices.post(invoice);
+          return {invoiceId:invoice.id, backup:await Backup.build('backup',{sourceData:DB.data})};
+        }""")
+        current_backup = page.evaluate("""async ({invoiceId,backup}) => {
+          const {Backup,DB} = fixture;
+          const file = new File([JSON.stringify(backup)], 'baseline.json', {type:'application/json'});
+          const parsed = await Backup.read(file);
+          const migrated = DB.prepareRestore(parsed.data);
+          if (!migrated.invoices.some(inv => inv.id === invoiceId && inv.status !== 'draft')) throw Error('Original invoice missing');
+          return Backup.build('backup',{sourceData:migrated});
+        }""", old_backup)
+        returned = old.evaluate("""async ({backup,id}) => {
+          const {Backup,DB} = oldFixture;
+          const file = new File([JSON.stringify(backup)], 'upgraded.json', {type:'application/json'});
+          const parsed = await Backup.read(file);
+          return DB.prepareRestore(parsed.data).invoices.some(inv => inv.id === id);
+        }""", {"backup":current_backup, "id":old_backup["invoiceId"]})
+        assert returned
         browser.close()
 
-print("Passed historical aging, dated reversal, trial balance, daily closing, executive reports, report dialog, PDF and numeric XLSX.")
+print("Passed historical aging, dated reversal, trial balance, daily closing, executive reports, 65 visa records, supplier statement matching, XLSX import/export, PDF, and bidirectional backup preparation.")

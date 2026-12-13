@@ -1,5 +1,6 @@
 import { tourismReport, tourismReports } from './tourism-report-data';
 import { Accounting } from '../accounting/engine';
+import { AdvancedAccounting } from '../accounting/advanced';
 import { Invoices } from '../accounting/invoices';
 import { BranchScope } from '../commercial/product';
 import { Actions } from '../core/late-bindings';
@@ -11,11 +12,18 @@ import { AccessControl } from '../security/access-control';
 export type ReportCell = string | number;
 export type ReportTable = { title: string; headers: string[]; rows: ReportCell[][]; links?: string[] };
 export type ReportResult = { title: string; summary: ReportTable; detail?: ReportTable };
-export type ReportFilters = { from: string; to: string; currency: string; programId?: string; seasonId?: string; providerId?: string; sort?: string };
+export type ReportFilters = { from: string; to: string; currency: string; programId?: string; seasonId?: string; providerId?: string; sort?: string; externalStatement?: { reference:string; currency:string; debit:number; credit:number }[] };
 
 export const professionalReports = {
   ...tourismReports,
   executive: 'الموقف المالي للشركة',
+  income: 'قائمة الدخل',
+  balance: 'الميزانية',
+  cashflow: 'قائمة التدفقات النقدية',
+  gl: 'دفتر الأستاذ العام',
+  journals: 'القيود المحاسبية',
+  tax: 'ملخص الضرائب',
+  saudiAgent: 'كشف حساب الوكيل السعودي',
   salesCustomer: 'المبيعات حسب العميل',
   salesAgent: 'المبيعات حسب المندوب',
   supplierCosts: 'تكاليف الموردين',
@@ -250,6 +258,145 @@ function executive({ from, to }: ReportFilters): ReportResult {
       headers: ['مركز التكلفة', 'الإيراد', 'التكاليف والمصروفات', 'النتيجة'],
       rows: Array.from(current.activity, ([id, [revenue, expense]]) => [DB.data.costCenters.find(x => x.id === id)?.name || 'بدون مركز تكلفة', revenue, expense, revenue - expense]),
     },
+  };
+}
+
+function accountingStatement(type: string, { from, to }: ReportFilters): ReportResult {
+  AccessControl.requireCosts();
+  const base = DB.data.settings.baseCurrency;
+  const title = professionalReports[type];
+  const accounts = new Map(DB.data.accounts.map(account => [account.id, account]));
+  if (type === 'cashflow') {
+    const cash = AdvancedAccounting.cashFlow(from,to,{branchId:BranchScope.currentId()});
+    return {title,summary:{title:'صافي التدفقات — ' + cash.currency,headers:['تشغيلي','استثماري','تمويلي','صافي التغير'],
+      rows:[[cash.operating,cash.investing,cash.financing,cash.total]]}};
+  }
+  const dated = originalReferences(movements(type === 'balance' ? '' : from,to));
+  if (type === 'gl' || type === 'journals') {
+    const entries = new Map<string, ReportCell[]>();
+    const detail = dated.map(line => {
+      const journal = entries.get(line.journalId) || [line.journalNo,line.date,line.memo,0,0];
+      journal[3] = Number(journal[3]) + line.baseDebit;
+      journal[4] = Number(journal[4]) + line.baseCredit;
+      entries.set(line.journalId,journal);
+      return [line.journalNo,line.date,line.accountId,accounts.get(line.accountId)?.name || '—',line.memo,line.baseDebit,line.baseCredit];
+    });
+    const [debit,credit] = dated.reduce(([d,c],line) => [d + line.baseDebit,c + line.baseCredit],[0,0]);
+    return {title,summary:{title:'حركة الفترة — ' + base,headers:['عدد القيود','إجمالي المدين','إجمالي الدائن'],rows:[[entries.size,debit,credit]]},
+      detail:{title,headers:type === 'gl' ? ['القيد','التاريخ','الكود','الحساب','البيان','مدين','دائن'] : ['القيد','التاريخ','البيان','مدين','دائن'],
+        rows:type === 'gl' ? detail : [...entries.values()]}};
+  }
+  if (type === 'tax') {
+    const totals = new Map<string,[number,number]>();
+    for (const line of dated) {
+      if (!line.taxId || !line.taxDirection || line.taxId === 'TAX0') continue;
+      const amounts = totals.get(line.taxId) || [0,0];
+      const input = line.taxDirection === 'input';
+      amounts[input ? 1 : 0] += input ? line.baseDebit - line.baseCredit : line.baseCredit - line.baseDebit;
+      totals.set(line.taxId,amounts);
+    }
+    const rows = Array.from(totals, ([id,[output,input]]) => [id,output,input,Money.round(output-input,base)]);
+    return {title,summary:{title:'الدفتر الضريبي — ' + base,headers:['كود الضريبة','المخرجات','المدخلات','الصافي'],rows}};
+  }
+  const totals = new Map<string,number>();
+  for (const line of dated) {
+    if (type === 'income' && ['year-close','year-reopen'].includes(line.sourceType)) continue;
+    totals.set(line.accountId,(totals.get(line.accountId) || 0) + line.baseDebit - line.baseCredit);
+  }
+  const accountRows = [...accounts.values()].filter(account => account.posting !== false).map(account => ({
+    account, net:totals.get(account.id) || 0,
+  }));
+  const amount = (kind: string, sign: number) => accountRows.filter(row => row.account.type === kind).reduce((sum,row) => sum + sign*row.net,0);
+  const revenue = amount('revenue',-1), expenses = amount('expense',1);
+  if (type === 'income') {
+    const rows = accountRows.filter(row => ['revenue','expense'].includes(row.account.type)).map(({account,net}) => [account.id,account.name,
+      account.type === 'revenue' ? 'إيراد' : 'مصروف',account.type === 'revenue' ? -net : net]);
+    return {title,summary:{title:'الفترة — ' + base,headers:['الإيرادات','المصروفات','صافي النتيجة'],rows:[[revenue,expenses,revenue-expenses]]},
+      detail:{title:'تفاصيل الحسابات',headers:['الكود','الحساب','النوع','القيمة'],rows}};
+  }
+  const assets = amount('asset',1), liabilities = amount('liability',-1), equity = amount('equity',-1);
+  return {title,summary:{title:'أرصدة الإقفال — ' + base,headers:['الأصول','الخصوم','حقوق الملكية','نتيجة النشاط','فرق الميزانية'],
+    rows:[[assets,liabilities,equity,revenue-expenses,Money.round(assets-liabilities-equity-revenue+expenses,base)]]},
+    detail:{title:'الحسابات',headers:['الكود','الحساب','رصيد مدين','رصيد دائن'],
+      rows:accountRows.filter(row => ['asset','liability','equity'].includes(row.account.type)).map(({account,net}) => [account.id,account.name,Math.max(0,net),Math.max(0,-net)])}};
+}
+
+function saudiAgent({ from, to, currency, providerId, externalStatement }: ReportFilters): ReportResult {
+  AccessControl.require('suppliers', 'view');
+  const branch = BranchScope.currentId();
+  const supplier = DB.data.suppliers.find(row => row.id === providerId && (!branch || !row.branchId || row.branchId === branch));
+  if (!supplier) throw new Error('اختر الوكيل السعودي');
+  const rows: ReportCell[][] = [];
+  const totals = new Map<string, { opening: number; debit: number; credit: number; advance: number }>();
+  const invoices = new Map(DB.data.invoices.filter(row => row.kind === 'supplier' && row.partyId === providerId).map(row => [row.id, row]));
+  const payments = new Map(DB.data.payments.filter(row => row.partyId === providerId).map(row => [row.id, row]));
+  const journal = originalReferences(movements('', to)).filter(line => line.partyType === 'supplier' && line.partyId === providerId
+    && ['1400','2100'].includes(line.accountId) && !line.baseOnly && (!currency || line.currency === currency));
+  journal.sort((a,b) => a.date.localeCompare(b.date) || a.journalNo.localeCompare(b.journalNo));
+  const referenceLabels = {invoice:'فاتورة مورد', payment:'سند صرف', 'invoice-adjustment':'إشعار فاتورة', 'payment-advance-apply':'تسوية مقدم', 'treasury-transfer':'تحويل'};
+  for (const line of journal) {
+    const state = totals.get(line.currency) || {opening:0,debit:0,credit:0,advance:0};
+    const before = from && line.date < from;
+    if (line.accountId === '1400') state.advance += line.debit - line.credit;
+    else if (before) state.opening += line.credit - line.debit;
+    else { state.debit += line.debit; state.credit += line.credit; }
+    totals.set(line.currency,state);
+    if (before) continue;
+    const invoice = line.sourceType === 'invoice' ? invoices.get(line.sourceId) : undefined;
+    const payment = ['payment','payment-advance-apply'].includes(line.sourceType) ? payments.get(line.sourceId) : undefined;
+    const category = line.accountId === '1400' ? 'دفعات مقدمة' : 'مستحقات الوكيل';
+    rows.push([line.date, invoice?.no || payment?.no || line.journalNo, invoice?.externalNo || payment?.reference || '—',
+      (line.refType === 'reversal' ? 'عكس ' : '') + (referenceLabels[line.sourceType] || 'تسوية'), category,
+      line.currency, line.debit, line.credit]);
+  }
+  if (externalStatement) {
+    const movementsByReference = new Map<string, { ref:string; currency:string; book:number; external:number; bookSeen:boolean; externalSeen:boolean }>();
+    const resolve = (reference: string, code: string) => {
+      const key = reference.normalize('NFKC').trim().toUpperCase() + '|' + code.toUpperCase();
+      const position = movementsByReference.get(key) || {ref:reference,currency:code,book:0,external:0,bookSeen:false,externalSeen:false};
+      movementsByReference.set(key,position);
+      return position;
+    };
+    for (const row of rows) {
+      const [, document, reference, , account, code, debit, credit] = row;
+      if (account !== 'مستحقات الوكيل') continue;
+      const entry = resolve(String(reference === '—' ? document : reference),String(code));
+      entry.book += Number(credit) - Number(debit);
+      entry.bookSeen = true;
+    }
+    for (const row of externalStatement) {
+      if (currency && currency !== row.currency) continue;
+      const entry = resolve(row.reference,row.currency);
+      // The supplier statement uses receivable orientation, the local ledger uses payable orientation.
+      entry.external += row.debit - row.credit;
+      entry.externalSeen = true;
+    }
+    const comparison = [...movementsByReference.values()].map(entry => {
+      const difference = Money.round(entry.book - entry.external,entry.currency);
+      const status = !entry.bookSeen ? 'خارجي فقط' : !entry.externalSeen ? 'مسجل محليًا فقط' : difference ? 'فرق للمراجعة' : 'متطابق';
+      return [entry.ref,entry.currency,entry.book,entry.external,difference,status];
+    });
+    const matched = comparison.filter(row => row[5] === 'متطابق').length;
+    return {
+      title: 'مطابقة كشف الوكيل السعودي — ' + supplier.name,
+      summary: {title:'مطابقة المستحقات حسب المرجع والعملة', headers:['المراجع','متطابق','للمراجعة'],rows:[[comparison.length,matched,comparison.length-matched]]},
+      detail: {title:'تفاصيل المطابقة',headers:['المرجع','العملة','المحلي','الخارجي','الفرق','الحالة'],rows:comparison},
+    };
+  }
+  const batches = DB.data.umrahVisaBatches.filter(batch => batch.providerId === providerId && (!branch || !batch.branchId || batch.branchId === branch)
+    && batch.status !== 'cancelled' && (batch.submittedAt || String(batch.createdAt).slice(0,10)) <= to
+    && (!from || (batch.submittedAt || String(batch.createdAt).slice(0,10)) >= from));
+  const ids = new Set(batches.map(batch => batch.id));
+  const people = DB.data.umrahVisaItems.filter(row => row.active !== false && ids.has(row.batchId));
+  return {
+    title: professionalReports.saudiAgent + ' — ' + supplier.name,
+    summary: {
+      title: `الحساب بعملة التعامل · ${batches.length} مجموعة · ${people.length} معتمر · ${people.filter(row => row.status === 'issued').length} تأشيرة صادرة`,
+      headers: ['العملة','افتتاحي مستحق','مدين','دائن','ختامي مستحق','رصيد الدفعات المقدمة'],
+      rows: Array.from(totals, ([code, value]) => [code,value.opening,value.debit,value.credit,
+        Money.round(value.opening + value.credit - value.debit,code),Money.round(value.advance,code)]),
+    },
+    detail: {title:'الفواتير والسداد والتسويات',headers:['التاريخ','المستند','المرجع الخارجي','الحركة','الحساب','العملة','مدين','دائن'],rows},
   };
 }
 
@@ -511,6 +658,13 @@ export function professionalReport(type: string, filters: ReportFilters): Report
     case 'arAging': return aging('customer', filters);
     case 'apAging': return aging('supplier', filters);
     case 'dailyClosing': return dailyClosing(filters);
+    case 'income':
+    case 'balance':
+    case 'cashflow':
+    case 'gl':
+    case 'journals':
+    case 'tax': return accountingStatement(type, filters);
+    case 'saudiAgent': return saudiAgent(filters);
     case 'executive': return executive(filters);
     case 'staffActivity': return staffActivity(filters);
     case 'salesCustomer':

@@ -1,3 +1,4 @@
+import { CommercialData } from '../commercial/data-exchange';
 import { DB } from '../persistence/browser-store';
 import { BranchScope } from '../commercial/product';
 import { Currency } from '../accounting/currency-periods';
@@ -34,7 +35,7 @@ function tableMarkup(table: ReportTable) {
     const invoice = column === 0 && table.links?.[index] && AccessControl.can('invoices', 'print');
     return `<td>${invoice ? `<span class="report-printed-reference">${cell}</span><button type="button" class="btn small ghost report-screen-only" data-report-invoice="${esc(table.links[index])}">${cell}</button>` : cell}</td>`;
   }).join('')}</tr>`).join('');
-  return `<section class="executive-report-table"><h3>${esc(table.title)}</h3><div class="executive-table-scroll"><table class="print-table"><thead><tr>${table.headers.map(header => `<th scope="col">${esc(header)}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${table.headers.length}">لا توجد بيانات للفترة المحددة</td></tr>`}</tbody></table></div></section>`;
+  return `<section class="executive-report-table"><h3>${esc(table.title)}</h3><div class="executive-table-scroll"><table class="print-table"><thead><tr>${table.headers.map(header => `<th scope="col">${/^\d+–\d+$/.test(header) ? `<bdi dir="ltr">${esc(header)}</bdi>` : esc(header)}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${table.headers.length}">لا توجد بيانات للفترة المحددة</td></tr>`}</tbody></table></div></section>`;
 }
 
 export function openProfessionalReport(type: string) {
@@ -46,8 +47,8 @@ export function openProfessionalReport(type: string) {
   document.getElementById('modalIcon').innerHTML = icon('reports');
   document.getElementById('modalSubmitText').textContent = 'عرض التقرير';
   const day = today();
-  const singleDay = ['arAging', 'apAging', 'dailyClosing'].includes(type);
-  const hasCurrency = singleDay || ['expenses','commissions','collections','payments','taxDetail'].includes(type);
+  const singleDay = ['arAging', 'apAging', 'dailyClosing','balance'].includes(type);
+  const hasCurrency = (singleDay && type !== 'balance') || ['expenses','commissions','collections','payments','taxDetail','saudiAgent'].includes(type);
   const branch = BranchScope.currentId();
   const recordOptions = (records) => records.filter(row => !branch || !row.branchId || row.branchId === branch)
     .map(row => `<option value="${esc(row.id)}">${esc(row.name || row.no)}</option>`).join('');
@@ -60,6 +61,7 @@ export function openProfessionalReport(type: string) {
     <label class="field">من<input type="date" name="from" value="${dateRange('month', day)[0]}"></label>`}
     <label class="field">${type === 'dailyClosing' ? 'يوم الإغلاق' : 'حتى تاريخ'}<input type="date" name="to" required value="${day}"></label>
     ${hasCurrency ? `<label class="field">العملة<select name="currency"><option value="">كل العملات</option>${Currency.active().map(c => `<option value="${esc(c.code)}">${esc(c.code)}</option>`).join('')}</select></label>` : ''}
+    ${type === 'saudiAgent' ? `<label class="field full">الوكيل السعودي<select name="providerId" required><option value="">اختر الوكيل من الموردين</option>${recordOptions(DB.data.suppliers)}</select></label><label class="field full">كشف خارجي للمطابقة (اختياري)<input type="file" name="externalStatement" accept=".xlsx"><small>المرجع، العملة، مدين، دائن بحسب كشف الوكيل</small></label>` : ''}
     ${type === 'seasonPerformance' ? `<label class="field">الموسم<select name="seasonId"><option value="">كل المواسم</option>${recordOptions(DB.data.umrahSeasons)}</select></label>
     <label class="field">البرنامج<select name="programId"><option value="">كل البرامج</option>${recordOptions(DB.data.umrahPrograms)}</select></label>
     <label class="field">الترتيب<select name="sort"><option value="date">تاريخ السفر</option><option value="profit">الأعلى ربحًا</option></select></label>` : ''}
@@ -76,11 +78,26 @@ export function openProfessionalReport(type: string) {
     for (const input of [from, to]) input.oninput = () => { preset.value = 'custom'; };
   }
   modal.classList.add('show');
-  form.onsubmit = event => {
+  form.onsubmit = async event => {
     event.preventDefault();
     try {
       const data = new FormData(form);
-      const filters = { from: from?.value || '', to: to.value, currency: String(data.get('currency') || ''), programId: String(data.get('programId') || ''), seasonId: String(data.get('seasonId') || ''), sort: String(data.get('sort') || '') };
+      const filters = { from: from?.value || '', to: to.value, currency: String(data.get('currency') || ''), programId: String(data.get('programId') || ''), seasonId: String(data.get('seasonId') || ''), sort: String(data.get('sort') || ''), providerId: String(data.get('providerId') || '') };
+      const file = data.get('externalStatement');
+      if (type === 'saudiAgent' && file instanceof File && file.size) {
+        if (!file.name.toLowerCase().endsWith('.xlsx') || file.size > 10 * 1024 * 1024) throw new Error('اختر ملف XLSX بحجم لا يتجاوز 10 ميجابايت');
+        const [headers, ...records] = await CommercialData.xlsx(file);
+        const columns = [['المرجع','رقم المستند','reference'],['العملة','currency'],['مدين','debit'],['دائن','credit']]
+          .map(aliases => headers?.findIndex(header => aliases.some(alias => CommercialData.norm(header) === CommercialData.norm(alias))) ?? -1);
+        if (columns.some(index => index < 0) || !records.length) throw new Error('يجب أن يحتوي الكشف على المرجع والعملة والمدين والدائن');
+        Object.assign(filters, {externalStatement: records.filter(row => row.some(Boolean)).map((row, index) => {
+          const [reference, currency, debit, credit] = columns.map(column => String(row[column] || '').trim());
+          if (!reference || !/^[A-Z]{3}$/i.test(currency) || ![debit, credit].every(value => Number.isFinite(Number(value)) && Number(value) >= 0)) {
+            throw new Error(`بيانات غير صالحة في السطر ${index + 2}`);
+          }
+          return {reference,currency:currency.toUpperCase(),debit:Number(debit),credit:Number(credit)};
+        })});
+      }
       const result = professionalReport(type, filters);
       const detailed = data.get('detail') === 'yes';
       const economy = data.get('ink') === 'economy';
