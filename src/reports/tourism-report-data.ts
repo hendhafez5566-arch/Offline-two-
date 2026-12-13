@@ -1,3 +1,6 @@
+import { Accounting } from '../accounting/engine';
+import { Invoices } from '../accounting/invoices';
+import { Actions } from '../core/late-bindings';
 import { BranchScope } from '../commercial/product';
 import { sl } from '../core/runtime';
 import { DB } from '../persistence/browser-store';
@@ -7,6 +10,8 @@ import type { ReportCell, ReportFilters, ReportResult } from './professional-dat
 export const tourismReports = {
   visaReconciliation: 'مطابقة التأشيرات والفواتير',
   visaGroups: 'كشف مجموعات التأشيرات',
+  visaGroupFinance: 'الموقف المالي لمجموعات التأشيرات',
+  egyptianPartners: 'الشركات المصرية والمندوبون',
 };
 
 export function tourismReport(type: string, filters: ReportFilters): ReportResult {
@@ -29,6 +34,61 @@ export function tourismReport(type: string, filters: ReportFilters): ReportResul
     if (number && item.status !== 'cancelled') references.set(number, (references.get(number) || 0) + 1);
   }
   const selected = [...batches.values()].filter(batch => range(batch.submittedAt || String(batch.createdAt || '').slice(0, 10)));
+  if (type === 'visaGroupFinance' || type === 'egyptianPartners') {
+    AccessControl.requireCosts();
+    AccessControl.require('invoices','view');
+    const available = selected.filter(batch => batch.kind === 'visaOnly');
+    const invoiceIds = new Set(available.flatMap(batch => [batch.salesInvoiceId,batch.supplierInvoiceId]).filter(Boolean));
+    const invoices = DB.data.invoices.filter(invoice => scope(invoice) && invoiceIds.has(invoice.id) &&
+      !['draft','void','cancelled'].includes(invoice.status));
+    const index = new Map(invoices.map(invoice => [invoice.id, invoice]));
+    const metrics = Invoices.listMetrics(invoices);
+    const noteOwners = new Map(DB.data.invoiceAdjustments.map(note => [note.id,note.invoiceId]));
+    const accounts = new Map(DB.data.accounts.map(account => [account.id,account]));
+    const ledger = new Map<string,number>();
+    const journals = new Map(DB.data.journals.map(row => [row.id,row]));
+    for (const line of Accounting.lines('','',{branchId:branch})) {
+      const source = line.refType === 'reversal' ? journals.get(line.refId) : line;
+      const owner = source?.refType === 'invoice' ? source.refId : source?.refType === 'invoice-adjustment' ? noteOwners.get(source.refId) : '';
+      if (!index.has(owner) || !['expense','revenue'].includes(accounts.get(line.accountId)?.type)) continue;
+      ledger.set(owner,(ledger.get(owner)||0) + line.baseCredit - line.baseDebit);
+    }
+    const details: ReportCell[][] = [];
+    const links: string[] = [];
+    const parties = new Map<string,{party:string;currency:string;groups:number;travelers:number;issued:number;net:number;paid:number;due:number}>();
+    const base = DB.data.settings.baseCurrency;
+    for (const batch of available) {
+      const members = groups.get(batch.id) || [];
+      const sale = index.get(batch.salesInvoiceId);
+      const purchase = index.get(batch.supplierInvoiceId);
+      const sold = sale ? metrics.get(sale.id) : null;
+      const bought = purchase ? metrics.get(purchase.id) : null;
+      const name = Actions.partyName(batch.partyType,batch.partyId);
+      const issued = members.filter(item => item.status === 'issued').length;
+      const key = [batch.partyType,batch.partyId,batch.currency].join('|');
+      const group = parties.get(key) || {party:name,currency:batch.currency,groups:0,travelers:0,issued:0,net:0,paid:0,due:0};
+      group.groups++;
+      group.travelers += members.length;
+      group.issued += issued;
+      group.net += sold?.net || 0;
+      group.paid += sold?.allocated || 0;
+      group.due += sold?.remaining || 0;
+      parties.set(key,group);
+      details.push([sale?.no || '—', batch.no,name,members.length,issued,batch.currency,sold?.net ?? 'غير مثبت',sold?.allocated ?? '—',sold?.remaining ?? '—',
+        batch.costCurrency,bought?.net ?? 'غير مثبت',bought?.allocated ?? '—',bought?.remaining ?? '—',
+        sale && purchase ? (ledger.get(sale.id)||0) + (ledger.get(purchase.id)||0) : 'غير متوفر']);
+      links.push(sale?.id || '');
+    }
+    const table = {title:'المجموعات المستقلة وحركة فواتيرها الحالية',
+      headers:['فاتورة البيع','المجموعة','الطرف','الأفراد','صادرة','عملة البيع','البيع الصافي','المحصل','متبقي العملاء','عملة التكلفة','التكلفة المفوترة','المسدد للوكيل','متبقي الوكيل','مجمل الربح ' + base],
+      rows:details, links};
+    return type === 'visaGroupFinance' ? {title:tourismReports.visaGroupFinance,summary:table} : {
+      title:tourismReports.egyptianPartners,
+      summary:{title:'الشركات والمندوبون حسب عملة التعامل',headers:['الطرف','العملة','المجموعات','المعتمرون','صادرة','البيع الصافي','المحصل','المتبقي'],
+        rows:Array.from(parties.values(),group=>[group.party,group.currency,group.groups,group.travelers,group.issued,group.net,group.paid,group.due])},
+      detail:table,
+    };
+  }
   if (type === 'visaGroups') {
     const rows = selected.map(batch => {
       const members = groups.get(batch.id) || [];

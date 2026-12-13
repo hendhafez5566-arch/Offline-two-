@@ -50,8 +50,8 @@ export function openProfessionalReport(type: string) {
   const singleDay = ['arAging', 'apAging', 'dailyClosing','balance'].includes(type);
   const hasCurrency = (singleDay && type !== 'balance') || ['expenses','commissions','collections','payments','taxDetail','saudiAgent'].includes(type);
   const branch = BranchScope.currentId();
-  const recordOptions = (records) => records.filter(row => !branch || !row.branchId || row.branchId === branch)
-    .map(row => `<option value="${esc(row.id)}">${esc(row.name || row.no)}</option>`).join('');
+  const recordOptions = (records, prefix='') => records.filter(row => !branch || !row.branchId || row.branchId === branch)
+    .map(row => `<option value="${esc(prefix + row.id)}">${esc(row.name || row.no)}</option>`).join('');
   const options = [
     ['today', 'اليوم'], ['yesterday', 'أمس'], ['week', 'هذا الأسبوع'], ['lastWeek', 'الأسبوع السابق'],
     ['month', 'هذا الشهر'], ['lastMonth', 'الشهر السابق'], ['year', 'هذا العام'], ['all', 'من البداية'], ['custom', 'فترة مخصصة'],
@@ -61,6 +61,9 @@ export function openProfessionalReport(type: string) {
     <label class="field">من<input type="date" name="from" value="${dateRange('month', day)[0]}"></label>`}
     <label class="field">${type === 'dailyClosing' ? 'يوم الإغلاق' : 'حتى تاريخ'}<input type="date" name="to" required value="${day}"></label>
     ${hasCurrency ? `<label class="field">العملة<select name="currency"><option value="">كل العملات</option>${Currency.active().map(c => `<option value="${esc(c.code)}">${esc(c.code)}</option>`).join('')}</select></label>` : ''}
+    ${type === 'apAging' ? `<label class="field">المورد<select name="party"><option value="">كل الموردين</option>${recordOptions(DB.data.suppliers,'supplier|')}</select></label>` : ''}
+    ${type === 'arAging' ? `<label class="field">العميل أو المندوب<select name="party"><option value="">كل الأطراف</option>
+      <optgroup label="العملاء">${recordOptions(DB.data.customers,'customer|')}</optgroup><optgroup label="المندوبون">${recordOptions(DB.data.agents,'agent|')}</optgroup></select></label>` : ''}
     ${type === 'saudiAgent' ? `<label class="field full">الوكيل السعودي<select name="providerId" required><option value="">اختر الوكيل من الموردين</option>${recordOptions(DB.data.suppliers)}</select></label><label class="field full">كشف خارجي للمطابقة (اختياري)<input type="file" name="externalStatement" accept=".xlsx"><small>المرجع، العملة، مدين، دائن بحسب كشف الوكيل</small></label>` : ''}
     ${type === 'seasonPerformance' ? `<label class="field">الموسم<select name="seasonId"><option value="">كل المواسم</option>${recordOptions(DB.data.umrahSeasons)}</select></label>
     <label class="field">البرنامج<select name="programId"><option value="">كل البرامج</option>${recordOptions(DB.data.umrahPrograms)}</select></label>
@@ -82,7 +85,7 @@ export function openProfessionalReport(type: string) {
     event.preventDefault();
     try {
       const data = new FormData(form);
-      const filters = { from: from?.value || '', to: to.value, currency: String(data.get('currency') || ''), programId: String(data.get('programId') || ''), seasonId: String(data.get('seasonId') || ''), sort: String(data.get('sort') || ''), providerId: String(data.get('providerId') || '') };
+      const filters = { from: from?.value || '', to: to.value, currency: String(data.get('currency') || ''), programId: String(data.get('programId') || ''), seasonId: String(data.get('seasonId') || ''), sort: String(data.get('sort') || ''), providerId: String(data.get('providerId') || ''), party: String(data.get('party') || '') };
       const file = data.get('externalStatement');
       if (type === 'saudiAgent' && file instanceof File && file.size) {
         if (!file.name.toLowerCase().endsWith('.xlsx') || file.size > 10 * 1024 * 1024) throw new Error('اختر ملف XLSX بحجم لا يتجاوز 10 ميجابايت');
@@ -99,19 +102,26 @@ export function openProfessionalReport(type: string) {
         })});
       }
       const result = professionalReport(type, filters);
+      const actor = AccessControl.currentUser()?.id;
+      const validate = () => {
+        AccessControl.require('reports', 'print');
+        if (actor !== AccessControl.currentUser()?.id || branch !== BranchScope.currentId()) throw new Error('أعد فتح التقرير بعد تغيير المستخدم أو الفرع');
+        professionalReport(type, filters);
+      };
       const detailed = data.get('detail') === 'yes';
       const economy = data.get('ink') === 'economy';
       const selected = detailed ? result : { ...result, detail: undefined };
       const period = singleDay ? filters.to : `${filters.from || 'البداية'} — ${filters.to}`;
       const render = () => {
         const tools = '<div class="report-screen-only report-preview-actions"><button type="button" class="btn ghost" data-report-xlsx>تصدير Excel</button></div>';
-        Print.show(Print.wrap(result.title, `<div class="print-meta"><b>الفترة</b> <bdi>${esc(period)}</bdi></div>`, `${tools}<div class="${economy ? 'executive-economy' : ''}">${tableMarkup(selected.summary)}${selected.detail ? tableMarkup(selected.detail) : ''}</div>`));
+        Print.show(Print.wrap(result.title, `<div class="print-meta"><b>الفترة</b> <bdi>${esc(period)}</bdi></div>`, `${tools}<div class="${economy ? 'executive-economy' : ''}">${tableMarkup(selected.summary)}${selected.detail ? tableMarkup(selected.detail) : ''}</div>`), {
+          type:'professionalReport', validate, supplierShare: type === 'saudiAgent' && !(file instanceof File && file.size) ? filters.providerId : '',
+          orientation: Math.max(selected.summary.headers.length, selected.detail?.headers.length || 0) > 10 ? 'landscape' : undefined,
+        });
         const preview = document.getElementById('printBody');
         preview.querySelector('[data-report-xlsx]').addEventListener('click', () => {
           try {
-            AccessControl.require('reports', 'print');
-            // Re-check the current user and data scope before creating a file.
-            professionalReport(type, filters);
+            validate();
             const bytes = reportWorkbook(selected);
             const path = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
             const anchor = document.createElement('a');

@@ -12,7 +12,7 @@ import { AccessControl } from '../security/access-control';
 export type ReportCell = string | number;
 export type ReportTable = { title: string; headers: string[]; rows: ReportCell[][]; links?: string[] };
 export type ReportResult = { title: string; summary: ReportTable; detail?: ReportTable };
-export type ReportFilters = { from: string; to: string; currency: string; programId?: string; seasonId?: string; providerId?: string; sort?: string; externalStatement?: { reference:string; currency:string; debit:number; credit:number }[] };
+export type ReportFilters = { from: string; to: string; currency: string; programId?: string; seasonId?: string; providerId?: string; party?: string; sort?: string; externalStatement?: { reference:string; currency:string; debit:number; credit:number }[] };
 
 export const professionalReports = {
   ...tourismReports,
@@ -88,9 +88,10 @@ function trial({ from, to }: ReportFilters): ReportResult {
   };
 }
 
-function aging(kind: 'customer' | 'supplier', { to, currency }: ReportFilters): ReportResult {
+function aging(kind: 'customer' | 'supplier', { to, currency, party }: ReportFilters): ReportResult {
   if (kind === 'supplier') AccessControl.requireCosts();
   const title = kind === 'supplier' ? professionalReports.apAging : professionalReports.arAging;
+  const [partyType,partyId] = (party || '').split('|');
   const activeReferences = new Map<string, number>();
   const visited = new Set<string>();
   for (const line of originalReferences(movements('', to))) {
@@ -131,6 +132,7 @@ function aging(kind: 'customer' | 'supplier', { to, currency }: ReportFilters): 
   const rows: ReportCell[][] = [];
   const links: string[] = [];
   for (const invoice of DB.data.invoices) {
+    if (partyId && (invoice.partyId !== partyId || (invoice.partyType || kind) !== partyType)) continue;
     if (invoice.kind !== kind || invoice.date > to || (currency && currency !== invoice.currency) || !effective('invoice', invoice.id)) continue;
     const net = Money.round(Math.max(0, Invoices.total(invoice) + (adjustments.get(invoice.id) || 0)), invoice.currency);
     const paid = Money.round(Math.max(0, applied.get(invoice.id) || 0), invoice.currency);
@@ -679,6 +681,8 @@ export function professionalReport(type: string, filters: ReportFilters): Report
     case 'seasonPerformance': return seasonPerformance(filters);
     case 'serviceLedger': return serviceLedger(filters);
     case 'managerExceptions': return managerExceptions(filters);
+    case 'visaGroupFinance':
+    case 'egyptianPartners':
     case 'visaGroups':
     case 'visaReconciliation': return tourismReport(type, filters);
     default: throw new Error('التقرير غير متاح');

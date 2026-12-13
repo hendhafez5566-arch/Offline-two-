@@ -304,6 +304,8 @@ export const VisaOnly = {
     const members = groupMembers(id);
     const permitted = UmrahCore_Bridge.can('umrah.visas', 'edit') && AccessControl.canViewCosts();
     const canInvoice = permitted && AccessControl.can('invoices', 'add');
+    const salesInvoice = DB.data.invoices.find(invoice => invoice.id === batch.salesInvoiceId && live(invoice));
+    const canPrintSale = salesInvoice && AccessControl.can('invoices','print');
     const statusControl = (item: VisaMember) => permitted && item.status !== 'cancelled'
       ? `<select aria-label="حالة التأشيرة" data-visa-only-status="${esc(item.id)}">${['not_started','processing','issued','rejected','cancelled'].map(status =>
         `<option value="${status}"${status === item.status ? ' selected' : ''}>${esc(UmrahCore_visaStatusLabel(status))}</option>`).join('')}</select>`
@@ -311,7 +313,8 @@ export const VisaOnly = {
     UmrahCore_Forms.view(batch.name, batch.no, `<div class="quick-actions">
       ${permitted ? '<button type="button" class="btn ghost" data-visa-only-import>استيراد وتحديث</button>' : ''}
       ${canInvoice ? '<button type="button" class="btn ghost" data-visa-only-invoice>مسودة فاتورة بيع</button><button type="button" class="btn ghost" data-visa-only-cost>مسودة فاتورة تكلفة</button>' : ''}
-      <button type="button" class="btn ghost" data-visa-only-print>كشف المجموعة</button></div>
+      ${canPrintSale ? '<button type="button" class="btn ghost" data-visa-only-print-invoice="full">فاتورة تفصيلية</button><button type="button" class="btn ghost" data-visa-only-print-invoice="compact">فاتورة مختصرة</button>' : ''}
+      <button type="button" class="btn ghost" data-visa-only-print>كشف المجموعة / الملحق</button></div>
       <div class="executive-table-scroll"><table class="print-table"><thead><tr><th>المعتمر</th><th>الجواز</th><th>التأشيرة</th><th>الموفا</th><th>الحالة</th>${AccessControl.canViewCosts() ? '<th>البيع</th><th>التكلفة</th>' : ''}</tr></thead><tbody>
       ${members.map(item => {
         const traveler = travelers.get(item.travelerId);
@@ -343,9 +346,15 @@ export const VisaOnly = {
         finally { invoice.disabled = false; }
       };
     }
+    for (const button of document.querySelectorAll<HTMLButtonElement>('[data-visa-only-print-invoice]')) {
+      button.onclick = () => {
+        try { Print.invoice(salesInvoice.id, button.dataset.visaOnlyPrintInvoice === 'compact'); }
+        catch (error) { toast(error.message, 'error'); }
+      };
+    }
     document.querySelector<HTMLButtonElement>('[data-visa-only-print]').onclick = () => {
       UmrahCore_Bridge.require('umrah.visas', 'print');
-      Print.moduleDocument(`كشف ${batch.name}`, `<div class="meta">${esc(batch.no)} · ${esc(batch.externalRef || '')}</div>
+      Print.moduleDocument(`كشف ${batch.name}`, `<div class="meta">${esc(batch.no)} · ${esc(batch.externalRef || '')}${canPrintSale ? ' · فاتورة ' + esc(salesInvoice.no) : ''}</div>
         <table><thead><tr><th>المعتمر</th><th>رقم التأشيرة</th><th>الموفا</th><th>الحالة</th></tr></thead><tbody>
         ${members.map(item => `<tr><td>${esc(travelers.get(item.travelerId)?.nameAr || '—')}</td><td>${esc(item.visaNo || '—')}</td><td>${esc(item.mofaNo || '—')}</td><td>${esc(UmrahCore_visaStatusLabel(item.status))}</td></tr>`).join('')}</tbody></table>`);
     };

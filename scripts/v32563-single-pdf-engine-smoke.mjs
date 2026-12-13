@@ -17,7 +17,7 @@ const ok=(name,pass)=>{checks.push([name,!!pass]);console.log(`${pass?'PASS':'FA
 
 ok('release is v32.5.63+', Number(pkg.version.split('.').at(-1))>=63);
 ok('print modal exposes Print and WhatsApp document delivery', html.includes('onclick="Print.doPrint()"')&&html.includes('id="printSharePdfBtn"')&&html.includes('>واتساب</button>'));
-ok('Print and WhatsApp consume one printPayload HTML/CSS source', printing.includes('async doPrint(){const p=await this.printPayload()')&&printing.includes('async sharePdf(){')&&printing.includes('const p=await this.printPayload()'));
+ok('Print and WhatsApp consume one printPayload HTML/CSS source', /async doPrint\(\)\{[^\n]*?p\s*=\s*await this\.printPayload\(\)/.test(printing)&&printing.includes('async sharePdf(){')&&printing.includes('const p=await this.printPayload()'));
 ok('Print uses canonical A4 bridge', printing.includes('native.printHtmlA4(p.html,p.fileName,p.orientation)'));
 ok('WhatsApp uses same HTML filename orientation payload', printing.includes('native.shareHtmlA4ToWhatsApp(p.html,p.fileName,p.orientation,phone)'));
 ok('canonical payload is explicit RTL A4 and bounded', printing.includes('<html dir="rtl">')&&printing.includes('@page{size:A4 ${orientation};margin:10mm}')&&printing.includes('table-layout:fixed'));

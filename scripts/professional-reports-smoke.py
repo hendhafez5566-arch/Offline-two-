@@ -109,14 +109,16 @@ with tempfile.TemporaryDirectory() as directory:
           let blocked = false;
           try { VisaOnly.draftInvoice(first.id); } catch { blocked = true; }
           VisaOnly.update(first.id, [{name:'معتمر 0-0',passport:'000-0',visa:'000123456789012345',mofa:'000987',sale:'',cost:'',reference:''}]);
+          const groupsFinance = professionalReport('visaGroupFinance',{from:'2026-03-01',to:'2026-03-31',currency:''});
           const report = professionalReport('visaReconciliation', {from:'2026-03-01',to:'2026-03-31',currency:''});
           return {first:first.id, blocked, groupSizes:groups.map(g => DB.data.umrahVisaItems.filter(x => x.batchId===g.id).length),
             sale:Invoices.total(sales), cost:Invoices.total(cost), currency:cost.currency,
-            summary:report.summary.rows[0], supplier:supplierResult.summary.rows[0], external:external.summary.rows[0]};
+            summary:report.summary.rows[0], profit:groupsFinance.summary.rows.find(row => row[1] === first.no).at(-1), supplier:supplierResult.summary.rows[0], external:external.summary.rows[0]};
         }""")
         assert visa["groupSizes"] == [20, 30, 15], visa
         assert visa["blocked"] and visa["sale"] == 20190 and visa["cost"] == 2000 and visa["currency"] == "SAR", visa
         assert visa["summary"][:4] == [1, 1, 0, 0], visa
+        assert visa["profit"] == -6310, visa
         assert visa["supplier"] == ["SAR", 0, 0, 2000, 2000, 0], visa
         assert visa["external"] == [1, 1, 0], visa
 
