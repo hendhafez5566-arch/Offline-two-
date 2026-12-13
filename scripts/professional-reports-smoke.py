@@ -17,12 +17,14 @@ import { Invoices } from './src/accounting/invoices';
 import { Currency } from './src/accounting/currency-periods';
 import { Transactions } from './src/accounting/transactions';
 import { Backup } from './src/documents/attachments-backup';
-import { Auth } from './src/security/auth';
+import { Auth, Security } from './src/security/auth';
+import { UmrahCore_Ops } from './src/core/umrah/operations';
+import { professionalReports } from './src/reports/professional-data';
 import { professionalReport } from './src/reports/professional-data';
 import { VisaOnly } from './src/core/umrah/visa-only';
 import { UmrahCore_DB } from './src/core/umrah/data';
 import { openProfessionalReport } from './src/ui/professional-report-dialog';
-Object.assign(window, { fixture: { DB, Accounting, Invoices, Transactions, Auth, Backup, Currency, professionalReport, openProfessionalReport, VisaOnly, UmrahCore_DB } });
+Object.assign(window, { fixture: { DB, Accounting, Invoices, Transactions, Auth, Backup, Currency, professionalReport, openProfessionalReport, VisaOnly, UmrahCore_DB, UmrahCore_Ops, Security, professionalReports } });
 """
 
 with tempfile.TemporaryDirectory() as directory:
@@ -37,9 +39,9 @@ with tempfile.TemporaryDirectory() as directory:
             args=["--no-sandbox", "--no-zygote", "--single-process", "--disable-gpu"]
         )
         page = browser.new_page(viewport={"width": 390, "height": 844}, accept_downloads=True, service_workers="block")
-        page.route("http://elhafez.test/**", lambda route: route.fulfill(path=ROOT / "dist" / route.request.url.split("?", 1)[0].rsplit("/", 1)[-1]) if (ROOT / "dist" / route.request.url.split("?", 1)[0].rsplit("/", 1)[-1]).is_file() else route.abort())
+        page.route("https://elhafez.test/**", lambda route: route.fulfill(path=ROOT / "dist" / route.request.url.split("?", 1)[0].rsplit("/", 1)[-1]) if (ROOT / "dist" / route.request.url.split("?", 1)[0].rsplit("/", 1)[-1]).is_file() else route.abort())
         page.route("**/app.js*", lambda route: route.fulfill(path=bundle, content_type="text/javascript"))
-        page.goto("http://elhafez.test/index.html")
+        page.goto("https://elhafez.test/index.html")
         page.wait_for_function("window.fixture?.DB?.data")
         values = page.evaluate("""() => {
           const { DB, Accounting, Invoices, Transactions, Auth, professionalReport } = fixture;
@@ -174,14 +176,126 @@ with tempfile.TemporaryDirectory() as directory:
         assert landscape.startswith(b"%PDF") and len(landscape) > len(pdf) * 2
         if screenshots:
             (Path(screenshots) / "report-landscape-1000.pdf").write_bytes(landscape)
+        acceptance_dir = os.environ.get("ELHAFEZ_ACCEPTANCE_DIR")
+        if acceptance_dir:
+            output = Path(acceptance_dir)
+            output.mkdir(parents=True, exist_ok=True)
+            page.evaluate("""async () => {
+              const {DB,Auth,Security,Transactions,Invoices,Currency,UmrahCore_Ops,UmrahCore_DB,VisaOnly} = fixture;
+              DB.data.company.name = 'شركة آفاق التجربة للسياحة';
+              const admin = Auth.user;
+              Object.assign(admin,{username:'demo-admin',mustChangePassword:false,onboardingSeen:true});
+              const staff = {id:'demo-sales',name:'موظف مبيعات التجربة',username:'demo-sales',role:'sales',active:true,
+                viewCosts:false,permissions:{reports:{view:1,print:1},invoices:{view:1,print:1}},onboardingSeen:true};
+              await Security.setPassword(admin,'Demo!Reports83');
+              await Security.setPassword(staff,'Demo!Reports83');
+              DB.data.users.push(staff);
+              const date = new Date().toISOString().slice(0,10);
+              const customer = Transactions.addCustomer({name:'النيل للسياحة — نموذج وهمي',type:'company'});
+              const agent = Transactions.addAgent({name:'مندوب الصعيد التجريبي'});
+              const supplier = Transactions.addSupplier({name:'مورد طيران وفنادق تجريبي',currency:'EGP'});
+              const saudi = Transactions.addSupplier({name:'وكيل رحلات المملكة التجريبي',currency:'SAR'});
+              const treasury = DB.data.treasuries.find(row=>row.currency==='EGP');
+              Currency.setRate('SAR',13.25,date,'qa');
+              Currency.setRate('USD',50,date,'qa');
+              const program = (name,type,price) => UmrahCore_Ops.createProgram({
+                name,programType:type,departureDate:'2026-12-15',returnDate:'2026-12-22',
+                capacity:20,currency:'EGP',defaultTreasuryId:treasury.id,holdHours:24,
+                priceDouble:price,status:type==='hajj'?'planning':'open'
+              });
+              const umrah = program('عمرة الشتاء — برنامج رابح','umrah',15000);
+              const loss = program('عمرة اقتصادية — برنامج خاسر','umrah',4500);
+              program('حج المشاعر — خطة تجريبية','hajj',87000);
+              for(const [p,cost] of [[umrah,15000],[loss,11000]]) {
+                const hotel=UmrahCore_Ops.addSegment({programId:p.id,type:'hotel',title:'فندق مكة التجريبي',
+                  start:'2026-12-15',end:'2026-12-21',nights:6,supplierId:supplier.id,doubleQty:10},true);
+                const flight=UmrahCore_Ops.addSegment({programId:p.id,type:'flight',title:'رحلة القاهرة — جدة',
+                  start:'2026-12-15',end:'2026-12-15',supplierId:supplier.id,seats:20,route:'CAI → JED'},true);
+                UmrahCore_Ops.addSegment({programId:p.id,type:'flight',title:'رحلة جدة — القاهرة',
+                  start:'2026-12-22',end:'2026-12-22',supplierId:supplier.id,seats:20,route:'JED → CAI'},true);
+                const booking=UmrahCore_Ops.createBooking({programId:p.id,customerId:customer.id,date,
+                  adults:2,primaryRoomType:'double',status:'hold',discount:0});
+                UmrahCore_Ops.confirmBooking(booking.id);
+                const travelers=UmrahCore_DB.data.travelers.filter(row=>row.bookingId===booking.id);
+                travelers.forEach((row,index)=>Object.assign(row,{nameAr:'معتمر تجريبي '+p.no+' / '+(index+1),
+                  passportNo:'QA-'+p.no+'-00'+index,passportExpiry:'2030-12-31',nationality:'مصري'}));
+                UmrahCore_Ops.upsertTicket({travelerId:travelers[0].id,segmentId:flight.id,status:'reserved',
+                  pnr:'QA'+p.no,ticketNo:'QA000'+p.no,seat:'1A'});
+                const costInvoice=Invoices.create({kind:'supplier',partyId:supplier.id,partyType:'supplier',
+                  currency:'EGP',date,status:'draft',costCenterId:p.costCenterId,programId:p.id,
+                  lines:[{description:hotel.title,qty:1,price:cost,taxId:'TAX0',accountId:'5100'}]});
+                Invoices.post(costInvoice);
+                Transactions.addReceipt({partyType:'customer',partyId:customer.id,invoiceId:booking.hostInvoiceId,
+                  treasuryId:treasury.id,currency:'EGP',amount:p.id===umrah.id?30000:1000,date,paymentMethod:'cash'});
+              }
+              const types=DB.data.serviceTypes.filter(row=>row.active!==false);
+              Transactions.addService({type:types[0].name,customerId:customer.id,agentId:agent.id,supplierId:saudi.id,
+                inventoryMode:'external',accountingRole:'intermediary',sale:500,cost:400,externalCost:400,
+                saleCurrency:'USD',costCurrency:'USD',externalCostCurrency:'USD',date,status:'confirmed',
+                description:'وساطة حجز طيران — رسوم خدمة ومبلغ لحساب مقدم الخدمة'});
+              Transactions.addExpense({date,currency:'EGP',amount:650,mode:'paid',treasuryId:treasury.id,
+                taxId:'TAX0',expenseAccountId:'5200',status:'posted',description:'مصروف تشغيل تجريبي'});
+              for (const batch of UmrahCore_DB.data.visaBatches.filter(row=>row.kind==='visaOnly')) {
+                batch.submittedAt=date;
+                const items=UmrahCore_DB.data.visaItems.filter(row=>row.batchId===batch.id);
+                items.slice(1,4).forEach((row,index)=>{
+                  const traveler=UmrahCore_DB.data.travelers.find(t=>t.id===row.travelerId);
+                  VisaOnly.update(batch.id,[{name:traveler.nameAr,passport:traveler.passportNo,
+                    visa:'0083'+batch.no.replace(/[^0-9]/g,'')+'00'+index,mofa:'00083'+index,sale:'',cost:'',reference:''}]);
+                });
+              }
+            }""")
+            backup = page.evaluate("async () => fixture.Backup.build('backup',{sourceData:fixture.DB.data})")
+            import json
+            (output / "Elhafez-Demo-Data.erpbackup").write_text(json.dumps(backup,ensure_ascii=False,separators=(",",":")),encoding="utf-8")
+            visual = browser.new_page(viewport={"width":1440,"height":900})
+            keys = page.evaluate("Object.keys(fixture.professionalReports)")
+            evidence = []
+            for key in keys:
+                page.evaluate("() => { window.Print.close(); window.UI.closeModal(true); }")
+                if key == "saudiAgent":
+                    page.evaluate("fixture.openProfessionalReport('saudiAgent')")
+                    supplier = page.locator('#modalForm [name=providerId] option').all()
+                    page.locator('#modalForm [name=providerId]').select_option(supplier[1].get_attribute('value'))
+                else:
+                    page.evaluate("key => fixture.openProfessionalReport(key)",key)
+                start = page.locator('#modalForm [name=from]')
+                if start.count():
+                    start.fill("2026-01-01")
+                page.locator('#modalForm [name=to]').fill("2026-12-31")
+                page.locator('#modalForm button[type=submit]').click()
+                page.locator('#printBody table').first.wait_for(timeout=4000)
+                content = page.evaluate("async () => (await Print.printPayload()).html")
+                visual.set_content(content)
+                assert visual.locator('table').count()
+                evidence.append(key)
+                if key in {"executive","visaStatus","visaGroupFinance","seasonPerformance","saudiAgent"}:
+                    visual.pdf(path=output / f"{key}.pdf",format='A4',prefer_css_page_size=True,print_background=True)
+                    page.screenshot(path=output / f"{key}-desktop.png",animations="disabled")
+                    with page.expect_download() as download:
+                        page.get_by_role('button',name='تصدير Excel').click()
+                    download.value.save_as(output / f"{key}.xlsx")
+                    page.set_viewport_size({"width":390,"height":844})
+                    page.screenshot(path=output / f"{key}-mobile.png",animations="disabled")
+                    page.set_viewport_size({"width":1440,"height":900})
+            (output / "reports-verified.json").write_text(json.dumps(evidence),encoding="utf-8")
+            page.evaluate("Print.close()")
+            restricted = page.evaluate("""() => {
+              const admin = fixture.Auth.user;
+              fixture.Auth.user=fixture.DB.data.users.find(user=>user.id==='demo-sales');
+              try { fixture.professionalReport('executive',{from:'2026-01-01',to:'2026-12-31',currency:''}); return false; }
+              catch { return true; }
+              finally { fixture.Auth.user=admin; }
+            }""")
+            assert restricted
         baseline = subprocess.check_output(["git", "show", "a2b7b5e:dist/app.js"], cwd=ROOT)
         old_bundle = baseline + b"\n;globalThis.oldFixture={DB,Auth,Invoices,Transactions,Backup};"
         old = browser.new_page(service_workers="block")
-        old.route("http://elhafez.test/**", lambda route: route.fulfill(
+        old.route("https://elhafez.test/**", lambda route: route.fulfill(
             path=ROOT / "dist/index.html", content_type="text/html"
         ) if route.request.url.endswith("/index.html") else route.abort())
         old.route("**/app.js*", lambda route: route.fulfill(body=old_bundle, content_type="text/javascript"))
-        old.goto("http://elhafez.test/index.html")
+        old.goto("https://elhafez.test/index.html")
         old.wait_for_function("window.oldFixture?.DB?.data")
         old_backup = old.evaluate("""async () => {
           const {DB,Auth,Invoices,Transactions,Backup} = oldFixture;
@@ -196,11 +310,11 @@ with tempfile.TemporaryDirectory() as directory:
           return {invoiceId:invoice.id, backup:await Backup.build('backup',{sourceData:DB.data})};
         }""")
         updated = browser.new_page(service_workers="block")
-        updated.route("http://elhafez.test/**", lambda route: route.fulfill(
+        updated.route("https://elhafez.test/**", lambda route: route.fulfill(
             path=ROOT / "dist/index.html", content_type="text/html"
         ) if route.request.url.endswith("/index.html") else route.abort())
         updated.route("**/app.js*", lambda route: route.fulfill(path=bundle, content_type="text/javascript"))
-        updated.goto("http://elhafez.test/index.html")
+        updated.goto("https://elhafez.test/index.html")
         updated.wait_for_function("window.fixture?.DB?.data")
         current_backup = updated.evaluate("""async ({invoiceId,backup}) => {
           const {Backup,DB} = fixture;

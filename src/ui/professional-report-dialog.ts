@@ -1,3 +1,4 @@
+import { travelRegisters } from '../reports/travel-registers';
 import { CommercialData } from '../commercial/data-exchange';
 import { DB } from '../persistence/browser-store';
 import { BranchScope } from '../commercial/product';
@@ -47,8 +48,8 @@ export function openProfessionalReport(type: string) {
   document.getElementById('modalIcon').innerHTML = icon('reports');
   document.getElementById('modalSubmitText').textContent = 'عرض التقرير';
   const day = today();
-  const singleDay = ['arAging', 'apAging', 'dailyClosing','balance'].includes(type);
-  const hasCurrency = (singleDay && type !== 'balance') || ['expenses','commissions','collections','payments','taxDetail','saudiAgent'].includes(type);
+  const singleDay = ['arAging', 'apAging', 'dailyClosing','balance','exposure'].includes(type);
+  const hasCurrency = (singleDay && type !== 'balance') || ['expenses','commissions','collections','payments','taxDetail','saudiAgent','treasuryDaily'].includes(type);
   const branch = BranchScope.currentId();
   const recordOptions = (records, prefix='') => records.filter(row => !branch || !row.branchId || row.branchId === branch)
     .map(row => `<option value="${esc(prefix + row.id)}">${esc(row.name || row.no)}</option>`).join('');
@@ -65,9 +66,10 @@ export function openProfessionalReport(type: string) {
     ${type === 'arAging' ? `<label class="field">العميل أو المندوب<select name="party"><option value="">كل الأطراف</option>
       <optgroup label="العملاء">${recordOptions(DB.data.customers,'customer|')}</optgroup><optgroup label="المندوبون">${recordOptions(DB.data.agents,'agent|')}</optgroup></select></label>` : ''}
     ${type === 'saudiAgent' ? `<label class="field full">الوكيل السعودي<select name="providerId" required><option value="">اختر الوكيل من الموردين</option>${recordOptions(DB.data.suppliers)}</select></label><label class="field full">كشف خارجي للمطابقة (اختياري)<input type="file" name="externalStatement" accept=".xlsx"><small>المرجع، العملة، مدين، دائن بحسب كشف الوكيل</small></label>` : ''}
-    ${type === 'seasonPerformance' ? `<label class="field">الموسم<select name="seasonId"><option value="">كل المواسم</option>${recordOptions(DB.data.umrahSeasons)}</select></label>
+    ${['seasonPerformance','programProfitability'].includes(type) ? `<label class="field">الموسم<select name="seasonId"><option value="">كل المواسم</option>${recordOptions(DB.data.umrahSeasons)}</select></label>
     <label class="field">البرنامج<select name="programId"><option value="">كل البرامج</option>${recordOptions(DB.data.umrahPrograms)}</select></label>
     <label class="field">الترتيب<select name="sort"><option value="date">تاريخ السفر</option><option value="profit">الأعلى ربحًا</option></select></label>` : ''}
+    ${Object.prototype.hasOwnProperty.call(travelRegisters,type) ? `<label class="field">البرنامج<select name="programId"><option value="">كل البرامج</option>${recordOptions(DB.data.umrahPrograms)}</select></label>` : ''}
     <label class="field">العرض<select name="detail"><option value="yes">الملخص والتفاصيل</option><option value="no">ملخص إداري</option></select></label>
     <label class="field">الطباعة<select name="ink"><option value="color">ملونة</option><option value="economy">اقتصادية</option></select></label>
     <button type="reset" class="btn ghost">إعادة ضبط الفلاتر</button></div>`;

@@ -1,3 +1,4 @@
+import { travelRegister, travelRegisters } from './travel-registers';
 import { tourismReport, tourismReports } from './tourism-report-data';
 import { Accounting } from '../accounting/engine';
 import { AdvancedAccounting } from '../accounting/advanced';
@@ -16,6 +17,11 @@ export type ReportFilters = { from: string; to: string; currency: string; progra
 
 export const professionalReports = {
   ...tourismReports,
+  ...travelRegisters,
+  serviceProfit: 'ربحية الخدمات',
+  programProfitability: 'مقارنة مالية للبرامج',
+  treasuryDaily: 'الحركة اليومية للخزن',
+  exposure: 'التعرض للعملات الأجنبية',
   executive: 'الموقف المالي للشركة',
   income: 'قائمة الدخل',
   balance: 'الميزانية',
@@ -59,6 +65,48 @@ function originalReferences(lines: ReturnType<typeof movements>) {
     const original = line.refType === 'reversal' ? journals.get(line.refId) : undefined;
     return { ...line, sourceType: original?.refType || line.refType, sourceId: original?.refId || line.refId };
   });
+}
+
+function exchangeExposure({to,currency}: ReportFilters): ReportResult {
+  AccessControl.requireCosts();
+  const foreign = new Map<string,[number,number,number,number]>();
+  const treasuryAccounts = new Set(DB.data.treasuries.map(t => Accounting.treasuryAccountId(t.id)));
+  const base = DB.data.settings.baseCurrency;
+  for (const line of movements('',to)) {
+    if (!line.currency || line.currency === base || (currency && line.currency !== currency)) continue;
+    const column = treasuryAccounts.has(line.accountId) ? 0 : ['1200','1210'].includes(line.accountId) ? 1
+      : ['2100','2200'].includes(line.accountId) ? 2 : -1;
+    if (column === -1) continue;
+    const amount = foreign.get(line.currency) || [0,0,0,0];
+    if (!line.baseOnly) amount[column] += (line.debit-line.credit) * (column === 2 ? -1 : 1);
+    amount[3] += line.baseDebit-line.baseCredit;
+    foreign.set(line.currency,amount);
+  }
+  const title = professionalReports.exposure;
+  return {title,summary:{title:'المراكز النقدية والذمم حتى ' + to,
+    headers:['العملة','الخزن والبنوك','مديونيات العملاء','مستحقات الموردين والمندوبين','صافي المركز','القيمة الدفترية '+base],
+    rows:[...foreign].map(([code,[cash,receivables,payables,carrying]]) => [
+      code,Money.round(cash,code),Money.round(receivables,code),Money.round(payables,code),
+      Money.round(cash+receivables-payables,code),Money.round(carrying,base)])}};
+}
+
+function treasuryMovements({from,to,currency}: ReportFilters): ReportResult {
+  AccessControl.require('treasury','view');
+  AccessControl.requireCosts();
+  const names = new Map(DB.data.treasuries.map(t => [Accounting.treasuryAccountId(t.id),t.name]));
+  const lines = movements(from,to).filter(line => names.has(line.accountId) && !line.baseOnly && (!currency || line.currency === currency));
+  const totals = new Map<string,[number,number]>();
+  for (const line of lines) {
+    const pair = totals.get(line.currency) || [0,0];
+    pair[0] += line.debit;
+    pair[1] += line.credit;
+    totals.set(line.currency,pair);
+  }
+  const title = professionalReports.treasuryDaily;
+  return {title,summary:{title:'إجماليات الحركة',headers:['العملة','وارد','صادر','الصافي'],
+    rows:[...totals].map(([code,[debit,credit]]) => [code,debit,credit,Money.round(debit-credit,code)])},
+    detail:{title,headers:['التاريخ','القيد','الخزنة / البنك','العملة','وارد','صادر'],
+      rows:lines.map(line => [line.date,line.journalNo,names.get(line.accountId),line.currency,line.debit,line.credit])}};
 }
 
 function trial({ from, to }: ReportFilters): ReportResult {
@@ -219,7 +267,6 @@ function executive({ from, to }: ReportFilters): ReportResult {
         if (account.type === 'revenue') {
           revenue -= net;
           row[0] -= net;
-          if (['invoice', 'invoice-adjustment'].includes(line.sourceType)) sales -= net;
         } else {
           if (costIds.has(line.accountId)) cost += net;
           else expenses += net;
@@ -227,6 +274,7 @@ function executive({ from, to }: ReportFilters): ReportResult {
         }
         activity.set(key, row);
       }
+      if (['invoice', 'invoice-adjustment'].includes(line.sourceType) && (account?.type === 'revenue' || line.accountId === '2700')) sales -= net;
       if (account?.treasuryId && !line.baseOnly) {
         if (line.sourceType === 'receipt') collections += net;
         if (line.sourceType === 'payment') payments -= net;
@@ -239,7 +287,7 @@ function executive({ from, to }: ReportFilters): ReportResult {
   const duration = from ? Math.round((Date.parse(to) - Date.parse(from)) / 86400000) : 0;
   const previous = previousEnd ? compute(shiftReportDate(previousEnd, -duration), previousEnd) : undefined;
   const currency = DB.data.settings.baseCurrency;
-  const labels = ['الإيرادات المثبتة', 'الإيراد المثبت من المبيعات', 'تكاليف الخدمات', 'مجمل الربح', 'المصروفات التشغيلية', 'صافي الربح', 'هامش صافي الربح %', 'التحصيلات', 'المدفوعات'];
+  const labels = ['الإيرادات المثبتة', 'صافي المبيعات المفوترة قبل الضريبة', 'تكاليف الخدمات', 'مجمل الربح', 'المصروفات التشغيلية', 'صافي الربح', 'هامش صافي الربح %', 'التحصيلات', 'المدفوعات'];
   const rows = labels.map((label, i) => [label, current.values[i], previous?.values[i] ?? '—']);
   const balance = new Map<string, number>();
   for (const line of movements('', to)) balance.set(line.accountId, (balance.get(line.accountId) || 0) + line.baseDebit - line.baseCredit);
@@ -655,6 +703,7 @@ export function professionalReport(type: string, filters: ReportFilters): Report
   if (!/^\d{4}-\d{2}-\d{2}$/.test(filters.to) || (filters.from && (!/^\d{4}-\d{2}-\d{2}$/.test(filters.from) || filters.from > filters.to))) {
     throw new Error('تحقق من تاريخ بداية الفترة ونهايتها');
   }
+  if (Object.prototype.hasOwnProperty.call(travelRegisters,type)) return travelRegister(type as keyof typeof travelRegisters,filters);
   switch (type) {
     case 'trial': return trial(filters);
     case 'arAging': return aging('customer', filters);
@@ -678,7 +727,11 @@ export function professionalReport(type: string, filters: ReportFilters): Report
     case 'commissions':
     case 'fx':
     case 'taxDetail': return ledgerActivity(type, filters);
+    case 'exposure': return exchangeExposure(filters);
+    case 'treasuryDaily': return treasuryMovements(filters);
+    case 'programProfitability':
     case 'seasonPerformance': return seasonPerformance(filters);
+    case 'serviceProfit':
     case 'serviceLedger': return serviceLedger(filters);
     case 'managerExceptions': return managerExceptions(filters);
     case 'visaGroupFinance':
