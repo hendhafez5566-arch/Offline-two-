@@ -851,3 +851,25 @@ body.sidebar-auto .sidebar:not(:hover) .workspace-nav-section>summary{display:no
  .native-android .sidebar:not(.open){pointer-events:none}
  .native-android .content{padding-right:max(12px,env(safe-area-inset-right))}
 }
+
+/* Accounting reports and shared print preview. */
+.clean-report-groups .report-card {
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  width: 100%;
+}
+.report-preview-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .75rem; }
+.executive-report-table { margin-block: 1rem; }
+.executive-report-table h3 { color: #142C4E; margin-block: 0 .4rem; }
+.executive-table-scroll { max-width: 100%; overflow-x: auto; }
+.executive-table-scroll .print-table { min-width: 34rem; }
+.report-printed-reference { display: none; }
+.executive-economy .print-table th { color: #151515; background: #fff; }
+.executive-economy .print-table tbody tr td { color: #151515; background: #fff; }
+@media print {
+  .report-screen-only { display: none !important; }
+  .report-printed-reference { display: inline; }
+  .executive-table-scroll { overflow: visible; }
+  .executive-table-scroll .print-table { min-width: 0; }
+}

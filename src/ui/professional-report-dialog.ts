@@ -1,0 +1,110 @@
+import { Currency } from '../accounting/currency-periods';
+import { esc, fmt, icon, today, toast } from '../core/runtime';
+import { Print } from '../reports/printing';
+import { professionalReport, professionalReports, shiftReportDate } from '../reports/professional-data';
+import type { ReportTable } from '../reports/professional-data';
+import { reportWorkbook } from '../reports/report-workbook';
+import { AccessControl } from '../security/access-control';
+import { UI } from './ui';
+
+function dateRange(preset: string, date: string) {
+  const monthStart = date.slice(0, 7) + '-01';
+  const weekStart = shiftReportDate(date, -(new Date(date + 'T00:00:00Z').getUTCDay() + 1) % 7);
+  const lastMonthEnd = shiftReportDate(monthStart, -1);
+  switch (preset) {
+    case 'today': return [date, date];
+    case 'yesterday': {
+      const yesterday = shiftReportDate(date, -1);
+      return [yesterday, yesterday];
+    }
+    case 'week': return [weekStart, date];
+    case 'lastWeek': return [shiftReportDate(weekStart, -7), shiftReportDate(weekStart, -1)];
+    case 'lastMonth': return [lastMonthEnd.slice(0, 7) + '-01', lastMonthEnd];
+    case 'year': return [date.slice(0, 4) + '-01-01', date];
+    case 'all': return ['', date];
+    default: return [monthStart, date];
+  }
+}
+
+function tableMarkup(table: ReportTable) {
+  const rows = table.rows.map((row, index) => `<tr>${row.map((value, column) => {
+    const cell = typeof value === 'number' ? `<bdi dir="ltr">${fmt(value)}</bdi>` : esc(value);
+    const invoice = column === 0 && table.links?.[index] && AccessControl.can('invoices', 'print');
+    return `<td>${invoice ? `<span class="report-printed-reference">${cell}</span><button type="button" class="btn small ghost report-screen-only" data-report-invoice="${esc(table.links[index])}">${cell}</button>` : cell}</td>`;
+  }).join('')}</tr>`).join('');
+  return `<section class="executive-report-table"><h3>${esc(table.title)}</h3><div class="executive-table-scroll"><table class="print-table"><thead><tr>${table.headers.map(header => `<th scope="col">${esc(header)}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${table.headers.length}">لا توجد بيانات للفترة المحددة</td></tr>`}</tbody></table></div></section>`;
+}
+
+export function openProfessionalReport(type: string) {
+  AccessControl.require('reports', 'print');
+  const modal = document.getElementById('modal');
+  const form = document.getElementById('modalForm') as HTMLFormElement;
+  document.getElementById('modalTitle').textContent = professionalReports[type];
+  document.getElementById('modalSubtitle').textContent = 'حدد الفترة وطريقة العرض';
+  document.getElementById('modalIcon').innerHTML = icon('reports');
+  document.getElementById('modalSubmitText').textContent = 'عرض التقرير';
+  const day = today();
+  const singleDay = ['arAging', 'apAging', 'dailyClosing'].includes(type);
+  const hasCurrency = singleDay;
+  const options = [
+    ['today', 'اليوم'], ['yesterday', 'أمس'], ['week', 'هذا الأسبوع'], ['lastWeek', 'الأسبوع السابق'],
+    ['month', 'هذا الشهر'], ['lastMonth', 'الشهر السابق'], ['year', 'هذا العام'], ['all', 'من البداية'], ['custom', 'فترة مخصصة'],
+  ];
+  document.getElementById('modalBody').innerHTML = `<div class="form-grid">
+    ${singleDay ? '' : `<label class="field full">الفترة<select name="preset">${options.map(([value, label]) => `<option value="${value}"${value === 'month' ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
+    <label class="field">من<input type="date" name="from" value="${dateRange('month', day)[0]}"></label>`}
+    <label class="field">${type === 'dailyClosing' ? 'يوم الإغلاق' : 'حتى تاريخ'}<input type="date" name="to" required value="${day}"></label>
+    ${hasCurrency ? `<label class="field">العملة<select name="currency"><option value="">كل العملات</option>${Currency.active().map(c => `<option value="${esc(c.code)}">${esc(c.code)}</option>`).join('')}</select></label>` : ''}
+    <label class="field">العرض<select name="detail"><option value="yes">الملخص والتفاصيل</option><option value="no">ملخص إداري</option></select></label>
+    <label class="field">الطباعة<select name="ink"><option value="color">ملونة</option><option value="economy">اقتصادية</option></select></label>
+    <button type="reset" class="btn ghost">إعادة ضبط الفلاتر</button></div>`;
+  const from = form.elements.namedItem('from') as HTMLInputElement | null;
+  const to = form.elements.namedItem('to') as HTMLInputElement;
+  const preset = form.elements.namedItem('preset') as HTMLSelectElement | null;
+  if (preset) {
+    preset.onchange = () => {
+      if (preset.value !== 'custom') [from.value, to.value] = dateRange(preset.value, day);
+    };
+    for (const input of [from, to]) input.oninput = () => { preset.value = 'custom'; };
+  }
+  modal.classList.add('show');
+  form.onsubmit = event => {
+    event.preventDefault();
+    try {
+      const data = new FormData(form);
+      const filters = { from: from?.value || '', to: to.value, currency: String(data.get('currency') || '') };
+      const result = professionalReport(type, filters);
+      const detailed = data.get('detail') === 'yes';
+      const economy = data.get('ink') === 'economy';
+      const selected = detailed ? result : { ...result, detail: undefined };
+      const period = singleDay ? filters.to : `${filters.from || 'البداية'} — ${filters.to}`;
+      const render = () => {
+        const tools = '<div class="report-screen-only report-preview-actions"><button type="button" class="btn ghost" data-report-xlsx>تصدير Excel</button></div>';
+        Print.show(Print.wrap(result.title, `<div class="print-meta"><b>الفترة</b> <bdi>${esc(period)}</bdi></div>`, `${tools}<div class="${economy ? 'executive-economy' : ''}">${tableMarkup(selected.summary)}${selected.detail ? tableMarkup(selected.detail) : ''}</div>`));
+        const preview = document.getElementById('printBody');
+        preview.querySelector('[data-report-xlsx]').addEventListener('click', () => {
+          try {
+            AccessControl.require('reports', 'print');
+            // Re-check the current user and data scope before creating a file.
+            professionalReport(type, filters);
+            const bytes = reportWorkbook(selected);
+            const path = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+            const anchor = document.createElement('a');
+            anchor.href = path;
+            anchor.download = `${result.title}-${filters.to}.xlsx`;
+            anchor.click();
+            setTimeout(() => URL.revokeObjectURL(path), 5000);
+          } catch (error) { toast(error.message, 'error'); }
+        });
+        for (const button of preview.querySelectorAll<HTMLButtonElement>('[data-report-invoice]')) {
+          button.onclick = () => {
+            try { Print.invoice(button.dataset.reportInvoice); }
+            catch (error) { toast(error.message, 'error'); }
+          };
+        }
+      };
+      UI.closeModal(true);
+      render();
+    } catch (error) { toast(error.message, 'error'); }
+  };
+}
