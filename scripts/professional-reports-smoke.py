@@ -195,21 +195,31 @@ with tempfile.TemporaryDirectory() as directory:
           Invoices.post(invoice);
           return {invoiceId:invoice.id, backup:await Backup.build('backup',{sourceData:DB.data})};
         }""")
-        current_backup = page.evaluate("""async ({invoiceId,backup}) => {
+        updated = browser.new_page(service_workers="block")
+        updated.route("http://elhafez.test/**", lambda route: route.fulfill(
+            path=ROOT / "dist/index.html", content_type="text/html"
+        ) if route.request.url.endswith("/index.html") else route.abort())
+        updated.route("**/app.js*", lambda route: route.fulfill(path=bundle, content_type="text/javascript"))
+        updated.goto("http://elhafez.test/index.html")
+        updated.wait_for_function("window.fixture?.DB?.data")
+        current_backup = updated.evaluate("""async ({invoiceId,backup}) => {
           const {Backup,DB} = fixture;
           const file = new File([JSON.stringify(backup)], 'baseline.json', {type:'application/json'});
           const parsed = await Backup.read(file);
-          const migrated = DB.prepareRestore(parsed.data);
-          if (!migrated.invoices.some(inv => inv.id === invoiceId && inv.status !== 'draft')) throw Error('Original invoice missing');
-          return Backup.build('backup',{sourceData:migrated});
+          await Backup.restorePackage(parsed);
+          if (!DB.data.invoices.some(inv => inv.id === invoiceId && inv.status !== 'draft')) throw Error('Original invoice missing');
+          return Backup.build('backup',{sourceData:DB.data});
         }""", old_backup)
+        old.reload()
+        old.wait_for_function("window.oldFixture?.DB?.data")
         returned = old.evaluate("""async ({backup,id}) => {
           const {Backup,DB} = oldFixture;
           const file = new File([JSON.stringify(backup)], 'upgraded.json', {type:'application/json'});
           const parsed = await Backup.read(file);
-          return DB.prepareRestore(parsed.data).invoices.some(inv => inv.id === id);
+          await Backup.restorePackage(parsed);
+          return DB.data.invoices.some(inv => inv.id === id);
         }""", {"backup":current_backup, "id":old_backup["invoiceId"]})
         assert returned
         browser.close()
 
-print("Passed historical aging, dated reversal, trial balance, daily closing, executive reports, 65 visa records, supplier statement matching, XLSX import/export, PDF, and bidirectional backup preparation.")
+print("Passed historical aging, dated reversal, trial balance, daily closing, executive reports, 65 visa records, supplier statement matching, XLSX import/export, PDF, and bidirectional backup restoration.")
