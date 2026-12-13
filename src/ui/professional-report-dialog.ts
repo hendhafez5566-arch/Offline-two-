@@ -1,3 +1,5 @@
+import { DB } from '../persistence/browser-store';
+import { BranchScope } from '../commercial/product';
 import { Currency } from '../accounting/currency-periods';
 import { esc, fmt, icon, today, toast } from '../core/runtime';
 import { Print } from '../reports/printing';
@@ -45,7 +47,10 @@ export function openProfessionalReport(type: string) {
   document.getElementById('modalSubmitText').textContent = 'عرض التقرير';
   const day = today();
   const singleDay = ['arAging', 'apAging', 'dailyClosing'].includes(type);
-  const hasCurrency = singleDay;
+  const hasCurrency = singleDay || ['expenses','commissions','collections','payments','taxDetail'].includes(type);
+  const branch = BranchScope.currentId();
+  const recordOptions = (records) => records.filter(row => !branch || !row.branchId || row.branchId === branch)
+    .map(row => `<option value="${esc(row.id)}">${esc(row.name || row.no)}</option>`).join('');
   const options = [
     ['today', 'اليوم'], ['yesterday', 'أمس'], ['week', 'هذا الأسبوع'], ['lastWeek', 'الأسبوع السابق'],
     ['month', 'هذا الشهر'], ['lastMonth', 'الشهر السابق'], ['year', 'هذا العام'], ['all', 'من البداية'], ['custom', 'فترة مخصصة'],
@@ -55,6 +60,9 @@ export function openProfessionalReport(type: string) {
     <label class="field">من<input type="date" name="from" value="${dateRange('month', day)[0]}"></label>`}
     <label class="field">${type === 'dailyClosing' ? 'يوم الإغلاق' : 'حتى تاريخ'}<input type="date" name="to" required value="${day}"></label>
     ${hasCurrency ? `<label class="field">العملة<select name="currency"><option value="">كل العملات</option>${Currency.active().map(c => `<option value="${esc(c.code)}">${esc(c.code)}</option>`).join('')}</select></label>` : ''}
+    ${type === 'seasonPerformance' ? `<label class="field">الموسم<select name="seasonId"><option value="">كل المواسم</option>${recordOptions(DB.data.umrahSeasons)}</select></label>
+    <label class="field">البرنامج<select name="programId"><option value="">كل البرامج</option>${recordOptions(DB.data.umrahPrograms)}</select></label>
+    <label class="field">الترتيب<select name="sort"><option value="date">تاريخ السفر</option><option value="profit">الأعلى ربحًا</option></select></label>` : ''}
     <label class="field">العرض<select name="detail"><option value="yes">الملخص والتفاصيل</option><option value="no">ملخص إداري</option></select></label>
     <label class="field">الطباعة<select name="ink"><option value="color">ملونة</option><option value="economy">اقتصادية</option></select></label>
     <button type="reset" class="btn ghost">إعادة ضبط الفلاتر</button></div>`;
@@ -72,7 +80,7 @@ export function openProfessionalReport(type: string) {
     event.preventDefault();
     try {
       const data = new FormData(form);
-      const filters = { from: from?.value || '', to: to.value, currency: String(data.get('currency') || '') };
+      const filters = { from: from?.value || '', to: to.value, currency: String(data.get('currency') || ''), programId: String(data.get('programId') || ''), seasonId: String(data.get('seasonId') || ''), sort: String(data.get('sort') || '') };
       const result = professionalReport(type, filters);
       const detailed = data.get('detail') === 'yes';
       const economy = data.get('ink') === 'economy';

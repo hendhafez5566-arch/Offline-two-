@@ -101,6 +101,7 @@ const CleanPages={
     ['السياحة والحج والعمرة', [
         ['serviceLedger','أداء الخدمات السياحية','البيع المباشر والوساطة والإيراد والتكلفة المثبتة'],
         ['travelers','المسافرون','الجوازات والتأشيرات'], ['bookings','الحجوزات','حالات الحجوزات'],
+        ['seasonPerformance','أداء الموسم والبرامج','نتائج البرامج المثبتة والإشغال والربح المتوقع'],
         ['programOccupancy','إشغال البرامج','السعة والمتاح'],
         ['programProfitability','مقارنة مالية للبرامج','التحصيل والمستحقات والربح المتوقع والمحقق'],
         ['visaGroups','كشف مجموعات التأشيرات','أعداد وحالات أفراد كل دفعة'],
@@ -117,7 +118,7 @@ const CleanPages={
         ['taxDetail','تفاصيل الضرائب','تفاصيل الفواتير'], ['fx','فروق العملة','محققة وغير محققة'],
         ['exposure','التعرض للعملات','المراكز المفتوحة'],
     ]],
-],allowed=([k])=>(k!=='staffActivity'||AccessControl.can('activity'))&&(k!=='trial'||AccessControl.can('trial','print'))&&(!['visaGroups','visaReconciliation'].includes(k)||AccessControl.can('umrah-visas'))&&(Commercial.canViewCosts()||!['trial','dailyClosing','staffActivity','serviceLedger','managerExceptions','visaReconciliation','serviceProfit','supplierCosts','programProfitability','executive','apAging'].includes(k));return Pages.head('التقارير','التقارير مقسمة حسب الغرض بدل شبكة واحدة مزدحمة.')+`<div class="report-search-box"><input type="search" placeholder="ابحث عن تقرير..." data-filter-report-cards="1"></div><div id="reportGrid" class="clean-report-groups">${groups.map(([name,cards])=>`<section class="report-group"><h3>${name}</h3><div class="report-grid">${cards.filter(allowed).map(([k,n,d])=>`<button type="button" class="report-card" data-search="${esc((n+' '+d).toLowerCase())}" data-clean-action="reportRange" data-clean-kind="${k}"><div class="report-icon">${icon('reports')}</div><b>${n}</b><small>${d}</small></button>`).join('')}</div></section>`).join('')}</div>`}
+],allowed=([k])=>(k!=='staffActivity'||AccessControl.can('activity'))&&(k!=='trial'||AccessControl.can('trial','print'))&&(!['visaGroups','visaReconciliation'].includes(k)||AccessControl.can('umrah-visas'))&&(Commercial.canViewCosts()||!['trial','dailyClosing','staffActivity','serviceLedger','seasonPerformance','managerExceptions','visaReconciliation','serviceProfit','supplierCosts','programProfitability','executive','apAging'].includes(k));return Pages.head('التقارير','التقارير مقسمة حسب الغرض بدل شبكة واحدة مزدحمة.')+`<div class="report-search-box"><input type="search" placeholder="ابحث عن تقرير..." data-filter-report-cards="1"></div><div id="reportGrid" class="clean-report-groups">${groups.map(([name,cards])=>`<section class="report-group"><h3>${name}</h3><div class="report-grid">${cards.filter(allowed).map(([k,n,d])=>`<button type="button" class="report-card" data-search="${esc((n+' '+d).toLowerCase())}" data-clean-action="reportRange" data-clean-kind="${k}"><div class="report-icon">${icon('reports')}</div><b>${n}</b><small>${d}</small></button>`).join('')}</div></section>`).join('')}</div>`}
 
 };
 __set_CleanPages(CleanPages);

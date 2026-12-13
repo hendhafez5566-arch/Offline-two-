@@ -41,7 +41,7 @@ const Pages_Admin = {
                 <strong>${esc(entityLabel(event.entity))}</strong></div><time datetime="${esc(event.date)}">${formatDateTime(event.date)}</time></header>
                 <div class="activity-event-actor">${esc(actor)}</div>
                 <div>${esc(event.details || (!changes ? event.summary : '') || '')}</div>
-                ${changes ? `<details><summary>تفاصيل التغيير</summary><div class="audit-change-list">${changes}</div></details>` : ''}</article>`;
+                ${changes ? `<details><summary>ما الذي تغير؟</summary><div class="audit-change-list">${changes}</div></details>` : ''}</article>`;
         });
         const options = [['day','آخر 24 ساعة'],['7d','آخر 7 أيام'],['30d','آخر 30 يومًا'],['365d','آخر سنة'],['all','كل السجل']];
         return `<div class="card activity-history-toolbar"><label class="field">عرض النشاط<select data-activity-range="1">${options.map(([value,label]) =>
