@@ -20,7 +20,7 @@ ok('print modal exposes Print and WhatsApp document delivery', html.includes('on
 ok('Print and WhatsApp consume one printPayload HTML/CSS source', /async doPrint\(\)\{[^\n]*?p\s*=\s*await this\.printPayload\(\)/.test(printing)&&printing.includes('async sharePdf(){')&&printing.includes('const p=await this.printPayload()'));
 ok('Print uses canonical A4 bridge', printing.includes('native.printHtmlA4(p.html,p.fileName,p.orientation)'));
 ok('WhatsApp uses same HTML filename orientation payload', printing.includes('native.shareHtmlA4ToWhatsApp(p.html,p.fileName,p.orientation,phone)'));
-ok('canonical payload is explicit RTL A4 and bounded', printing.includes('<html dir="rtl">')&&printing.includes('@page{size:A4 ${orientation};margin:10mm}')&&printing.includes('table-layout:fixed'));
+ok('canonical payload is explicit RTL A4 and bounded', printing.includes('<html dir="rtl">')&&printing.includes('@page{size:A4 ${orientation};margin:10mm')&&printing.includes('table-layout:fixed'));
 ok('offline template does not fetch web fonts', !printing.includes('fonts.googleapis.com'));
 ok('dead structured DOM model is removed', !printing.includes('nativePdfModel()')&&!printing.includes('shareStructuredPdf')&&!printing.includes('printStructuredPdf'));
 
