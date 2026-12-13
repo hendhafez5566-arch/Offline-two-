@@ -873,3 +873,11 @@ body.sidebar-auto .sidebar:not(:hover) .workspace-nav-section>summary{display:no
   .executive-table-scroll { overflow: visible; }
   .executive-table-scroll .print-table { min-width: 0; }
 }
+.invoice-paid-amount { display: block; margin-block-start: .3rem; }
+.activity-event-list { display: grid; gap: .65rem; margin-block: 1rem; }
+.activity-event { background: var(--card); border: 1px solid var(--line); border-radius: .75rem; padding: .85rem 1rem; }
+.activity-event header { display: flex; justify-content: space-between; align-items: start; gap: .5rem; flex-wrap: wrap; }
+.activity-event header strong { margin-inline-start: .5rem; }
+.activity-event time, .activity-event-actor { color: #64748B; font-size: .85rem; }
+.activity-event-actor { margin-block: .35rem; }
+.activity-event summary { cursor: pointer; margin-block: .35rem; color: #2563EB; }

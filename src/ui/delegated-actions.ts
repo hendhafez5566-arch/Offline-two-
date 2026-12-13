@@ -1,3 +1,4 @@
+import { VisaOnly } from '../core/umrah/visa-only';
 import { toast } from '../core/runtime';
 import { BrowserPlatform } from '../platform/browser-platform';
 import { Accounting } from '../accounting/engine';
@@ -36,8 +37,8 @@ const UIDelegatedActions:any={
   if((el=hit('[data-ui-workspace]'))){const id=el.dataset.uiWorkspace;if(id){e.preventDefault();ui.openWorkspace(id);return true}}
   if((el=hit('[data-workspace-page]'))){const page=el.dataset.workspacePage;if(page){e.preventDefault();ui.openWorkspaceModule(page,e);return true}}
   if((el=hit('[data-ui-mobile-search]'))){e.preventDefault();ui.mobileSearch();return true}
-  if((el=hit('[data-ui-modal-page]'))){const page=el.dataset.uiModalPage,id=el.dataset.uiModalPageId||'';if(page){e.preventDefault();ui.closeModal(true);ui.openPage(page,id);return true}}
-  if((el=hit('[data-ui-search-result]'))){const page=el.dataset.uiSearchResult,id=el.dataset.uiSearchResultId||'';if(page){e.preventDefault();ui.selectSearchResult(page,id);return true}}
+  if((el=hit('[data-ui-modal-page]'))){const page=el.dataset.uiModalPage,id=el.dataset.uiModalPageId||'';if(page){e.preventDefault();ui.closeModal(true);if(page==='umrah-visas'&&id)UmrahCore_Actions.visaBatchOverview(id);else ui.openPage(page,id);return true}}
+  if((el=hit('[data-ui-search-result]'))){const page=el.dataset.uiSearchResult,id=el.dataset.uiSearchResultId||'';if(page){e.preventDefault();if(page==='umrah-visas'&&id){ui.closeMenus();UmrahCore_Actions.visaBatchOverview(id)}else ui.selectSearchResult(page,id);return true}}
   if((el=hit('[data-ui-page-table]'))){const key=el.dataset.uiPageTable,dir=Number(el.dataset.uiPageDir||0);if(key&&dir){e.preventDefault();ui.pageTable(key,dir,el);return true}}
   if((el=hit('[data-ui-close-modal]'))){e.preventDefault();ui.closeModal();return true}
   if((el=hit('[data-ui-party-actions]'))){const type=el.dataset.uiPartyActions,id=el.dataset.uiPartyId;if(type&&id){e.preventDefault();ui.modalChild(()=>Actions.openPartyActions(type,id));return true}}
@@ -124,6 +125,7 @@ const UIDelegatedActions:any={
   if((el=hit('[data-umrah-wizard-edit]'))){const id=el.dataset.umrahWizardEdit;if(id){e.preventDefault();UmrahCore_Wizard.start(id);return true}}
   if((el=hit('[data-umrah-program-action]'))){const action=el.dataset.umrahProgramAction,id=el.dataset.umrahProgramId;if(action&&id){e.preventDefault();if(action==='cancel')UmrahCore_Actions.programCancel(id);else if(action==='close')UmrahCore_Actions.programClose(id);else return false;return true}}
   if((el=hit('[data-umrah-booking-action]'))){const action=el.dataset.umrahBookingAction,id=el.dataset.umrahBookingId;if(action&&id){e.preventDefault();if(action==='overview')UmrahCore_Actions.bookingOverview(id);else if(action==='confirm')UmrahCore_Actions.confirmBooking(id);else if(action==='cancel')UmrahCore_Actions.cancelBooking(id);else if(action==='completeCancel')UmrahCore_Actions.completeCancel(id);else return false;return true}}
+  if((el=hit('[data-visa-only-open]'))){e.preventDefault();VisaOnly.open();return true}
   if((el=hit('[data-umrah-visa-batch-overview]'))){const id=el.dataset.umrahVisaBatchOverview;if(id){e.preventDefault();UmrahCore_Actions.visaBatchOverview(id);return true}}
   if((el=hit('[data-umrah-auto-buses]'))){const id=el.dataset.umrahAutoBuses,sid=el.dataset.umrahSegmentId;if(id&&sid){e.preventDefault();UmrahCore_Actions.autoBuses(id,sid);return true}}
   if((el=hit('[data-umrah-bus-overview]'))){const id=el.dataset.umrahBusOverview;if(id){e.preventDefault();UmrahCore_Actions.busOverview(id);return true}}

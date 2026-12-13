@@ -35,7 +35,7 @@ export function tourismReport(type: string, filters: ReportFilters): ReportResul
       const issued = members.filter(x => x.status === 'issued').length;
       const rejected = members.filter(x => x.status === 'rejected').length;
       const cancelled = members.filter(x => x.status === 'cancelled').length;
-      return [batch.no, programs.get(batch.programId)?.name || 'غير متوفر', batch.submittedAt || '—', members.length, issued, members.length - issued - rejected - cancelled, rejected, cancelled, sl(batch.status)];
+      return [batch.no, programs.get(batch.programId)?.name || batch.name || 'غير متوفر', batch.submittedAt || '—', members.length, issued, members.length - issued - rejected - cancelled, rejected, cancelled, sl(batch.status)];
     });
     return { title: tourismReports.visaGroups, summary: { title: 'الدفعات بحسب تاريخ الإرسال أو الإنشاء', headers: ['المجموعة', 'البرنامج', 'الإرسال', 'الأفراد', 'صادرة', 'معلقة', 'مرفوضة', 'ملغاة', 'الحالة'], rows } };
   }
@@ -54,18 +54,19 @@ export function tourismReport(type: string, filters: ReportFilters): ReportResul
   for (const batch of selected) {
     for (const item of groups.get(batch.id) || []) {
       const booking = bookings.get(item.bookingId);
-      const sale = invoices.get(booking?.hostInvoiceId);
+      const sale = invoices.get(item.salesInvoiceId || booking?.hostInvoiceId);
       const posted = sale?.kind === 'customer' && !['draft', 'void', 'cancelled'].includes(sale.status);
-      const costRecorded = supplierBookings.has(item.bookingId);
+      const costInvoice = invoices.get(item.supplierInvoiceId);
+      const costRecorded = supplierBookings.has(item.bookingId) || (costInvoice?.kind === 'supplier' && !['draft', 'void', 'cancelled'].includes(costInvoice.status));
       const number = String(item.visaNo || '').trim();
       const exceptions = [];
-      if (item.status === 'issued') {
+      if (item.status === 'cancelled' || batch.status === 'cancelled') {
+        if (posted || costRecorded) { cancelled++; exceptions.push('تحتاج مراجعة تسوية الإلغاء'); }
+      } else if (item.status === 'issued') {
         issued++;
         if (posted) invoiced++;
         else { missingInvoice++; exceptions.push('تحتاج إثبات بيع'); }
         if (!costRecorded) { missingCost++; exceptions.push('تكلفة التأشيرة غير مثبتة'); }
-      } else if (item.status === 'cancelled' || batch.status === 'cancelled') {
-        if (posted || costRecorded) { cancelled++; exceptions.push('تحتاج مراجعة تسوية الإلغاء'); }
       } else if (posted) {
         unissuedInvoiced++;
         exceptions.push('الفاتورة مرتبطة بحجز وتأشيرة قيد الإجراء');

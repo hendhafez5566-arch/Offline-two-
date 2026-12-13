@@ -17,6 +17,8 @@ export const professionalReports = {
   executive: 'الموقف المالي للشركة',
   dailyClosing: 'الإغلاق اليومي',
   staffActivity: 'رقابة الموظفين',
+  serviceLedger: 'أداء الخدمات السياحية',
+  managerExceptions: 'المتابعة الإدارية والاستثناءات',
   arAging: 'أعمار مديونيات العملاء والمندوبين',
   apAging: 'أعمار مستحقات الموردين',
   trial: 'ميزان المراجعة',
@@ -217,6 +219,86 @@ function executive({ from, to }: ReportFilters): ReportResult {
   };
 }
 
+function serviceLedger({ from, to }: ReportFilters): ReportResult {
+  AccessControl.require('services', 'view');
+  AccessControl.requireCosts();
+  const branch = BranchScope.currentId();
+  const accounts = new Map(DB.data.accounts.map(account => [account.id, account]));
+  const serviceByInvoice = new Map(DB.data.invoices.filter(inv => inv.sourceType === 'service').map(inv => [inv.id, inv.sourceId]));
+  const adjustments = new Map(DB.data.invoiceAdjustments.map(adjustment => [adjustment.id, adjustment.invoiceId]));
+  const sums = new Map<string, { revenue: number; cost: number; remittance: number }>();
+  for (const line of originalReferences(movements(from, to))) {
+    const invoiceId = line.sourceType === 'invoice' ? line.sourceId : line.sourceType === 'invoice-adjustment' ? adjustments.get(line.sourceId) : '';
+    const serviceId = serviceByInvoice.get(invoiceId);
+    if (!serviceId) continue;
+    const entry = sums.get(serviceId) || { revenue: 0, cost: 0, remittance: 0 };
+    const type = accounts.get(line.accountId)?.type;
+    const balance = line.baseCredit - line.baseDebit;
+    if (type === 'revenue') entry.revenue += balance;
+    if (type === 'expense') entry.cost -= balance;
+    if (line.accountId === '2760' && line.sourceType === 'invoice' && DB.data.invoices.find(inv => inv.id === invoiceId)?.kind === 'customer') entry.remittance += balance;
+    sums.set(serviceId, entry);
+  }
+  const groups = new Map<string, ReportCell[]>();
+  const rows = [];
+  const links = [];
+  for (const service of DB.data.services) {
+    if (branch && service.branchId && branch !== service.branchId) continue;
+    const entry = sums.get(service.id);
+    if (!entry) continue;
+    const intermediary = service.accountingRole === 'intermediary';
+    const mode = intermediary ? 'وساطة' : 'بيع مباشر';
+    const label = sl(service.type);
+    const groupKey = mode + '|' + label;
+    const summary = groups.get(groupKey) || [label, mode, 0, 0, 0, 0, 0];
+    const profit = entry.revenue - entry.cost;
+    [1, entry.revenue, entry.remittance, entry.cost, profit].forEach((value, index) => {
+      summary[index + 2] = Number(summary[index + 2]) + value;
+    });
+    groups.set(groupKey, summary);
+    const invoice = DB.data.invoices.find(row => row.id === service.customerInvoiceId);
+    rows.push([invoice?.no || '—', service.no, label, mode, Actions.partyName('customer', service.customerId),
+      service.supplierId ? Actions.partyName('supplier', service.supplierId) : '—', entry.revenue, entry.remittance, entry.cost, profit]);
+    links.push(invoice?.id || '');
+  }
+  const metrics = ['إيراد مثبت', 'لحساب مقدم الخدمة', 'تكلفة مثبتة', 'مجمل الربح'];
+  return {
+    title: professionalReports.serviceLedger,
+    summary: { title: 'الخدمات بحسب النشاط ونوع البيع — ' + DB.data.settings.baseCurrency, headers: ['النشاط', 'نوع البيع', 'الخدمات', ...metrics], rows: [...groups.values()] },
+    detail: { title: 'الحركات المثبتة عن الفترة', headers: ['الفاتورة', 'الخدمة', 'النشاط', 'نوع البيع', 'العميل', 'المورد', ...metrics], rows, links },
+  };
+}
+
+function managerExceptions(filters: ReportFilters): ReportResult {
+  AccessControl.requireCosts();
+  const rows: ReportCell[][] = [];
+  const links: string[] = [];
+  for (const kind of ['customer', 'supplier'] as const) {
+    const report = aging(kind, { ...filters, currency: '' });
+    report.detail.rows.forEach((row, index) => {
+      const [invoice, party, due, currency, , , outstanding, days] = row;
+      if (kind === 'customer' && Number(days) <= 0) return;
+      if (kind === 'supplier' && (String(due) < filters.to || String(due) > shiftReportDate(filters.to, 7))) return;
+      rows.push([invoice, kind === 'customer' ? 'مديونية متأخرة' : 'استحقاق مورد قريب', party, due, currency, outstanding]);
+      links.push(report.detail.links[index]);
+    });
+  }
+  const branch = BranchScope.currentId();
+  for (const invoice of DB.data.invoices) {
+    if (invoice.status !== 'draft' || (branch && invoice.branchId && invoice.branchId !== branch)) continue;
+    if ((filters.from && invoice.date < filters.from) || invoice.date > filters.to) continue;
+    rows.push([invoice.no, 'فاتورة غير مرحلة', Actions.partyName(invoice.partyType || invoice.kind,invoice.partyId), invoice.date, invoice.currency, Invoices.total(invoice)]);
+    links.push(invoice.id);
+  }
+  const counts = new Map<string, number>();
+  for (const row of rows) counts.set(String(row[1]), (counts.get(String(row[1])) || 0) + 1);
+  return {
+    title: professionalReports.managerExceptions,
+    summary: { title: 'المراجعات المطلوبة', headers: ['الحالة', 'العدد'], rows: [...counts] },
+    detail: { title: 'المستندات التي تحتاج متابعة', headers: ['الفاتورة', 'الحالة', 'الطرف', 'التاريخ', 'العملة', 'المبلغ'], rows, links },
+  };
+}
+
 function staffActivity({ from, to }: ReportFilters): ReportResult {
   AccessControl.require('activity', 'view');
   AccessControl.requireCosts();
@@ -252,6 +334,8 @@ export function professionalReport(type: string, filters: ReportFilters): Report
     case 'dailyClosing': return dailyClosing(filters);
     case 'executive': return executive(filters);
     case 'staffActivity': return staffActivity(filters);
+    case 'serviceLedger': return serviceLedger(filters);
+    case 'managerExceptions': return managerExceptions(filters);
     case 'visaGroups':
     case 'visaReconciliation': return tourismReport(type, filters);
     default: throw new Error('التقرير غير متاح');

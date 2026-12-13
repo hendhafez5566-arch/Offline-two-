@@ -12,12 +12,21 @@ function xml(value: string) {
     .replace(/[<>&"']/g, char => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[char]);
 }
 
+function excelColumn(index: number) {
+  let label = '';
+  for (let value = index + 1; value > 0; value = Math.floor((value - 1) / 26)) {
+    label = String.fromCharCode(65 + (value - 1) % 26) + label;
+  }
+  return label;
+}
+
 function sheet(table: ReportTable) {
-  const data = [table.headers, ...table.rows].map((row, index) => `<row r="${index + 1}">${row.map(value =>
-    typeof value === 'number' && Number.isFinite(value)
-      ? `<c><v>${value}</v></c>`
-      : `<c t="inlineStr"><is><t xml:space="preserve">${xml(String(value ?? ''))}</t></is></c>`,
-  ).join('')}</row>`).join('');
+  const data = [table.headers, ...table.rows].map((row, index) => `<row r="${index + 1}">${row.map((value, column) => {
+    const ref = excelColumn(column) + (index + 1);
+    return typeof value === 'number' && Number.isFinite(value)
+      ? `<c r="${ref}"><v>${value}</v></c>`
+      : `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xml(String(value ?? ''))}</t></is></c>`;
+  }).join('')}</row>`).join('');
   return `<worksheet xmlns="${spreadsheet}"><sheetViews><sheetView rightToLeft="1" workbookViewId="0"/></sheetViews><sheetData>${data}</sheetData></worksheet>`;
 }
 
