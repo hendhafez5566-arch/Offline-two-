@@ -302,6 +302,22 @@ with tempfile.TemporaryDirectory() as directory:
             assert "data-report-invoice" not in page.evaluate("async () => (await Print.printPayload()).html")
             journal.click()
             page.wait_for_function("Print.currentContext?.type === 'journal'")
+            page.evaluate("Print.close(); fixture.openProfessionalReport('executive')")
+            page.locator('#modalForm [name=from]').fill("2026-01-01")
+            page.locator('#modalForm [name=to]').fill("2026-12-31")
+            page.locator('#modalForm [name=ink]').select_option('economy')
+            page.locator('#modalForm button[type=submit]').click()
+            page.set_viewport_size({"width":390,"height":844})
+            summary_scroll = page.locator('#printBody .executive-table-scroll').first
+            assert summary_scroll.evaluate("(el) => el.scrollWidth <= el.clientWidth + 1")
+            dense_scroll = page.locator('#printBody .executive-report-dense .executive-table-scroll').first
+            assert dense_scroll.evaluate("(el) => el.scrollWidth > el.clientWidth && el.tabIndex === 0")
+            visual.set_content(page.evaluate("async () => (await Print.printPayload()).html"))
+            ink = visual.locator('.executive-economy th').first
+            assert ink.evaluate("(el) => getComputedStyle(el).backgroundColor") == "rgb(255, 255, 255)"
+            assert ink.evaluate("(el) => getComputedStyle(el).color") == "rgb(21, 21, 21)"
+            visual.pdf(path=output / "executive-economy.pdf",format='A4',prefer_css_page_size=True,print_background=True)
+            page.set_viewport_size({"width":1440,"height":900})
             (output / "reports-verified.json").write_text(json.dumps(evidence),encoding="utf-8")
             page.evaluate("Print.close()")
             restricted = page.evaluate("""() => {

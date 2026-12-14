@@ -58,7 +58,8 @@ function tableMarkup(table: ReportTable) {
     const linked = reference && reportDocument(reference);
     return `<td>${linked ? `<span class="report-printed-reference">${cell}</span><button type="button" class="btn small ghost report-screen-only" data-report-invoice="${esc(reference)}">${cell}</button>` : cell}</td>`;
   }).join('')}</tr>`).join('');
-  return `<section class="executive-report-table"><h3>${esc(table.title)}</h3><div class="executive-table-scroll"><table class="print-table"><thead><tr>${table.headers.map(header => `<th scope="col">${/^\d+–\d+$/.test(header) ? `<bdi dir="ltr">${esc(header)}</bdi>` : esc(header)}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${table.headers.length}">لا توجد بيانات للفترة المحددة</td></tr>`}</tbody></table></div></section>`;
+  const dense = table.headers.length > 4;
+  return `<section class="executive-report-table${dense ? ' executive-report-dense' : ''}"><h3>${esc(table.title)}</h3><div class="executive-table-scroll"${dense ? ` tabindex="0" role="region" aria-label="${esc(table.title)}"` : ''}><table class="print-table"><thead><tr>${table.headers.map(header => `<th scope="col">${/^\d+–\d+$/.test(header) ? `<bdi dir="ltr">${esc(header)}</bdi>` : esc(header)}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${table.headers.length}">لا توجد بيانات للفترة المحددة</td></tr>`}</tbody></table></div></section>`;
 }
 
 export function openProfessionalReport(type: string) {
