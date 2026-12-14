@@ -327,7 +327,52 @@ with tempfile.TemporaryDirectory() as directory:
               catch { return true; }
               finally { fixture.Auth.user=admin; }
             }""")
+            permission_matrix = page.evaluate("""() => {
+              const {Auth, DB, professionalReport} = fixture;
+              const previous = Auth.user;
+              const filters = {from:'2026-01-01',to:'2026-12-31',currency:'',
+                providerId:DB.data.suppliers.find(row => row.currency === 'SAR')?.id};
+              const sensitive = ['executive','supplierCosts','apAging','trial','income','balance','cashflow','gl','journals',
+                'dailyClosing','expenses','fx','tax','taxDetail','exposure','treasuryDaily','saudiAgent',
+                'programProfitability','seasonPerformance','serviceProfit','serviceLedger','managerExceptions',
+                'staffActivity','visaGroupFinance','visaReconciliation','egyptianPartners'];
+              const profiles = [
+                {id:'qa-manager',role:'manager',viewCosts:true},
+                {id:'qa-accountant',role:'accountant',viewCosts:true},
+                DB.data.users.find(row => row.id === 'demo-sales'),
+                {id:'qa-no-cost-accountant',role:'accountant',viewCosts:false},
+              ];
+              try {
+                return Object.fromEntries(profiles.map(profile => {
+                  Auth.user = profile;
+                  return [profile.id,Object.fromEntries(sensitive.map(key => {
+                    try { professionalReport(key,filters); return [key,'allowed']; }
+                    catch (error) {
+                      if (!/صلاحية|مسموح/.test(error.message)) throw error;
+                      return [key,'denied'];
+                    }
+                  }))];
+                }));
+              } finally { Auth.user = previous; }
+            }""")
+            assert permission_matrix["qa-manager"]["executive"] == "allowed"
+            assert permission_matrix["qa-accountant"]["executive"] == "allowed"
+            for profile in ("demo-sales", "qa-no-cost-accountant"):
+                assert set(permission_matrix[profile].values()) == {"denied"}, permission_matrix[profile]
+            (output / "report-permissions.json").write_text(json.dumps(permission_matrix,ensure_ascii=False),encoding="utf-8")
             assert restricted
+            page.evaluate("""() => {
+              window.reportTestAdmin = fixture.Auth.user;
+              fixture.Auth.user = fixture.DB.data.users.find(user => user.id === 'demo-sales');
+              fixture.openProfessionalReport('salesCustomer');
+            }""")
+            page.locator('#modalForm [name=from]').fill("2026-01-01")
+            page.locator('#modalForm [name=to]').fill("2026-12-31")
+            page.locator('#modalForm button[type=submit]').click()
+            page.locator('#printBody table').first.wait_for()
+            assert page.locator('#printBody [data-report-xlsx]').count() == 0
+            assert "المبيعات" in page.evaluate("async () => (await Print.printPayload()).html")
+            page.evaluate("Print.close(); fixture.Auth.user = window.reportTestAdmin; delete window.reportTestAdmin")
         baseline = subprocess.check_output(["git", "show", "a2b7b5e:dist/app.js"], cwd=ROOT)
         old_bundle = baseline + b"\n;globalThis.oldFixture={DB,Auth,Invoices,Transactions,Backup,DataStore};"
         old = browser.new_page(service_workers="block")

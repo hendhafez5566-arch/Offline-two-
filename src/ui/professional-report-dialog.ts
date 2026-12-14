@@ -138,15 +138,17 @@ export function openProfessionalReport(type: string) {
       const selected = detailed ? result : { ...result, detail: undefined, evidence: undefined };
       const period = singleDay ? filters.to : `${filters.from || 'البداية'} — ${filters.to}`;
       const render = () => {
-        const tools = '<div class="report-screen-only report-preview-actions"><button type="button" class="btn ghost" data-report-xlsx>تصدير Excel</button></div>';
+        const tools = AccessControl.can('reports','export')
+          ? '<div class="report-screen-only report-preview-actions"><button type="button" class="btn ghost" data-report-xlsx>تصدير Excel</button></div>' : '';
         Print.show(Print.wrap(result.title, `<div class="print-meta"><b>الفترة</b> <bdi>${esc(period)}</bdi></div>`, `${tools}<div class="${economy ? 'executive-economy' : ''}">${tableMarkup(selected.summary)}${selected.detail ? tableMarkup(selected.detail) : ''}${selected.evidence ? tableMarkup(selected.evidence) : ''}</div>`), {
           type:'professionalReport', validate, supplierShare: type === 'saudiAgent' && !(file instanceof File && file.size) ? filters.providerId : '',
           orientation: Math.max(selected.summary.headers.length, selected.detail?.headers.length || 0) > 10 ? 'landscape' : undefined,
         });
         const preview = document.getElementById('printBody');
-        preview.querySelector('[data-report-xlsx]').addEventListener('click', () => {
+        preview.querySelector('[data-report-xlsx]')?.addEventListener('click', () => {
           try {
             validate();
+            AccessControl.require('reports','export');
             const bytes = reportWorkbook(selected);
             const path = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
             const anchor = document.createElement('a');
