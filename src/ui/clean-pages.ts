@@ -75,57 +75,359 @@ const CleanPages={
   return Pages.head('المصروفات','المصروف يظهر مرة واحدة؛ تفاصيل الاستحقاق أو الجدول المقدم تفتح من المستند نفسه.',tools)+UI.smartFilterStrip('expenses',cards)+(UI as any).dataTable(['المصروف','التصنيف','المبلغ','المعالجة','الحالة','إجراء'],items,row,'لا توجد مصروفات ضمن الفلتر',{searchText:x=>`${x.no||''} ${x.category||''} ${x.date||''} ${x.description||x.note||''}`,sortValues:[x=>x.no||'',x=>x.category||'',x=>N(x.amount),x=>expenseModeLabel(x.mode),x=>x.status||'']})
  },
  treasury(){const tab=this.treasuryTab||'accounts',ts=CleanPageQueries.treasuries(cleanDeps()),active=ts.filter(x=>x.active!==false),tabs=`<div class="clean-tabs"><button class="btn ${tab==='accounts'?'primary':'ghost'}" data-treasury-tab="accounts">الحسابات</button><button class="btn ${tab==='transfers'?'primary':'ghost'}" data-treasury-tab="transfers">التحويلات</button><button class="btn ${tab==='bank'?'primary':'ghost'}" data-treasury-tab="bank">المطابقة البنكية</button></div>`,cards=`<div class="treasury-card-grid">${active.map(t=>`<div class="treasury-card"><div class="treasury-card-head"><h4>${esc(t.name)}</h4><span class="currency-chip">${currencyFlag(t.currency)} ${t.currency}</span></div><div class="treasury-balance ${Accounting.treasuryBalance(t.id)>=0?'money-in':'money-out'}">${money(Accounting.treasuryBalance(t.id),t.currency)}</div><small>${t.type==='bank'?'بنك':'خزنة'}</small></div>`).join('')}</div>`;let body='',buttons=tabs;if(tab==='accounts'){buttons+=(AccessControl.can('treasury','add')?'<button class="btn primary" data-form-open="treasury">+ خزنة / بنك</button>':'');const rows=ts.map(t=>Pages.row(t.id,`<td><b>${esc(t.name)}</b><div class="text-sm muted">${esc(t.no)}</div></td><td>${t.type==='bank'?'بنك':'خزنة'}</td><td>${currencyFlag(t.currency)} ${t.currency}</td><td class="${Accounting.treasuryBalance(t.id)>=0?'money-in':'money-out'}">${money(Accounting.treasuryBalance(t.id),t.currency)}</td><td>${t.active===false?'<span class="badge gray">موقوف</span>':'<span class="badge green">نشط</span>'}</td><td>${this.actions(`<button class="btn small primary" data-statement-type="treasury" data-statement-id="${esc(t.id)}">كشف الحركة</button>`,[AccessControl.can('treasury','edit')?`<button class="btn small ghost" data-form-open="treasury" data-edit-id="${esc(t.id)}">تعديل</button>`:'',AccessControl.can('treasury','edit')?`<button class="btn small ghost" data-clean-action="toggleTreasury" data-clean-id="${esc(t.id)}">${t.active===false?'تشغيل':'إيقاف'}</button>`:''])}</td>`));body=cards+UI.table(['الحساب','النوع','العملة','الرصيد','الحالة','إجراء'],rows,'لا توجد خزائن أو بنوك')}else if(tab==='transfers'){buttons+=(AccessControl.can('treasury','add')?'<button class="btn primary" data-form-open="transfer">+ تحويل</button>':'');const rows=CleanPageQueries.transfers(cleanDeps()).map(x=>Pages.row(x.id,`<td><b>${esc(x.no)}</b><div class="text-sm muted">${formatDate(x.date)}</div></td><td>${esc(byId(CleanPageQueries.treasuriesUnguarded(cleanDeps()),x.from)?.name||'-')}</td><td>${money(x.amount,x.sourceCurrency)}</td><td>${esc(byId(CleanPageQueries.treasuriesUnguarded(cleanDeps()),x.to)?.name||'-')}</td><td>${money(x.received,x.targetCurrency)}</td><td>${UI.badge(x.status)}</td><td>${this.actions('',[`<button class="btn small ghost" data-clean-action="printTransfer" data-clean-id="${esc(x.id)}">طباعة</button>`,live(x)&&AccessControl.can('treasury','void')?`<button class="btn small danger" data-clean-action="reverseTransfer" data-clean-id="${esc(x.id)}">عكس</button>`:''])}</td>`));body=UI.table(['التحويل','من','المبلغ','إلى','المستلم','الحالة','إجراء'],rows,'لا توجد تحويلات')}else{buttons+=(AccessControl.can('treasury','approve')?'<button class="btn soft" data-form-open="bankStatement">استيراد كشف</button><button class="btn primary" data-form-open="bankReconcile">مطابقة</button>':'');const rows=CleanPageQueries.bankReconciliations(cleanDeps()).slice(0,100).map(x=>`<tr><td><b>${esc(x.no)}</b><div class="text-sm muted">${formatDate(x.date)}</div></td><td>${esc(byId(CleanPageQueries.treasuriesUnguarded(cleanDeps()),x.treasuryId)?.name||'-')}</td><td>${money(x.system,x.currency)}</td><td>${money(x.statement,x.currency)}</td><td class="${Math.abs(x.diff)<=.01?'money-in':'money-out'}">${money(x.diff,x.currency)}</td><td>${UI.badge(x.status)}</td></tr>`);body=UI.table(['المطابقة','البنك','رصيد النظام','كشف البنك','الفرق','الحالة'],rows,'لا توجد مطابقات بنكية')+`<div class="card mt-12"><h3>حركات الكشف المستوردة</h3>${AccessControl.can('treasury','approve')?ts.filter(t=>t.type==='bank').map(t=>`<button class="btn soft" data-advanced-action="reconcileImportedBank" data-advanced-id="${esc(t.id)}">مطابقة حركات ${esc(t.name)}</button>`).join(''):''}${UI.table(['البنك','التاريخ','المرجع','المبلغ','الحالة','القيد'],Store.get('bankStatementLines').map(x=>`<tr><td>${esc(byId(ts,x.treasuryId)?.name||'')}</td><td>${formatDate(x.date)}</td><td>${esc(x.reference)}</td><td>${money(x.amount,x.currency)}</td><td>${x.status==='matched'?'مطابق':'معلق'}</td><td>${esc(x.matchedJournalId||'—')}</td></tr>`),'لا توجد حركات مستوردة')}</div>`}return Pages.head('الخزينة والبنوك','كل وظيفة في تبويبها بدل خلط الخزن والتحويلات والجرد والمطابقة في شاشة واحدة.',buttons)+body},
- reports(){const groups: [string, string[][]][] = [
-    ['التقارير الإدارية والتنفيذية', [
-        ['executive','الموقف المالي للشركة','الربح والسيولة والالتزامات ومقارنة الفترات'],
-        ['staffActivity','رقابة الموظفين','العمليات المسجلة حسب الموظف والفترة'],
-        ['managerExceptions','المتابعة الإدارية والاستثناءات','مديونيات متأخرة واستحقاقات قريبة ومستندات غير مرحلة'],
-        ['serviceProfit','ربحية الخدمات','البيع والتكلفة والنتيجة'],
-    ]],
-    ['الخزينة والسيولة', [
-        ['dailyClosing','الإغلاق اليومي','الرصيد والجرد والتحصيل لكل خزنة وعملة'],
-        ['collections','التحصيلات','سندات القبض'], ['payments','المدفوعات','سندات الصرف'],
-        ['treasuryDaily','الحركة اليومية للخزن','وارد وصادر'],
-    ]],
-    ['العملاء والمندوبون', [
-        ['partyTransactions','تفاصيل التعاملات','كشف الحساب حسب تعاملات الطرف الفعلية'],
-        ['arAging','أعمار العملاء والمندوبين','استحقاقات الفواتير في تاريخ محدد'],
-        ['salesCustomer','المبيعات حسب العميل','تجميع المبيعات'],
-        ['salesAgent','المبيعات حسب المندوب','مبيعات المندوبين'],
-        ['commissions','العمولات','عمولات المندوبين'],
-    ]],
-    ['الموردون والمشتريات', [
-        ['apAging','أعمار مستحقات الموردين','الالتزامات في تاريخ محدد'],
-        ['supplierCosts','تكاليف الموردين','تكاليف حسب المورد'],
-    ]],
-    ['السياحة والحج والعمرة', [
-        ['serviceLedger','أداء الخدمات السياحية','البيع المباشر والوساطة والإيراد والتكلفة المثبتة'],
-        ['travelers','المسافرون','الجوازات والتأشيرات'], ['bookings','الحجوزات','حالات الحجوزات'],
-        ['seasonPerformance','أداء الموسم والبرامج','نتائج البرامج المثبتة والإشغال والربح المتوقع'],
-        ['programOccupancy','إشغال البرامج','السعة والمتاح'],
-        ['programProfitability','مقارنة مالية للبرامج','التحصيل والمستحقات والربح المتوقع والمحقق'],
-        ['saudiAgent','كشف حساب الوكيل السعودي','الفواتير والتحويلات والمقدمات حسب العملة'],
-        ['visaGroupFinance','الموقف المالي لمجموعات التأشيرات','الفواتير والتحصيل والتكلفة والربح الفعلي للمجموعات المستقلة'],
-        ['egyptianPartners','الشركات المصرية والمندوبون','المجموعات وأعداد المعتمرين والموقف المالي حسب الطرف'],
-        ['visaGroups','كشف مجموعات التأشيرات','أعداد وحالات أفراد كل دفعة'],
-        ['visaReconciliation','مطابقة التأشيرات والفواتير','اكتشاف التأشيرات غير المفوترة والأرقام المتعارضة'],
-        ['flightManifest','كشف مسافري الطيران','الأسماء والرحلات وأرقام التذاكر'],
-        ['roomingRegister','كشف توزيع الغرف','أسماء النزلاء والإقامات'],
-        ['arrivals','الوصول والمغادرة','الرحلات والنقل حسب الفترة'],
-        ['busRegister','كشف توزيع الحافلات','الأسماء والمسارات'],
-        ['passportExpiry','انتهاء الجوازات','متابعة الصلاحية'], ['visaStatus','حالات التأشيرات','حالة كل مسافر'],
-    ]],
-    ['التقارير المالية والمحاسبية', [
-        ['income','قائمة الدخل','الإيرادات والمصروفات وصافي النتيجة'],
-        ['balance','الميزانية','الأصول والخصوم وحقوق الملكية'],
-        ['trial','ميزان المراجعة','الافتتاحي وحركة الفترة والختامي'],
-        ['cashflow','التدفقات النقدية','تشغيلي / استثماري / تمويلي'],
-        ['gl','الأستاذ العام','حركة الحسابات'], ['journals','القيود','سجل القيود'],
-        ['expenses','المصروفات','تحليل المصروفات'], ['tax','ملخص الضرائب','المخرجات والمدخلات'],
-        ['taxDetail','تفاصيل الضرائب','تفاصيل الفواتير'], ['fx','فروق العملة','محققة وغير محققة'],
-        ['exposure','التعرض للعملات','المراكز المفتوحة'],
-    ]],
-],allowed=([k])=>(k!=='staffActivity'||AccessControl.can('activity'))&&(k!=='trial'||AccessControl.can('trial','print'))&&(!['visaGroups','visaReconciliation','visaGroupFinance','egyptianPartners'].includes(k)||AccessControl.can('umrah-visas'))&&(Commercial.canViewCosts()||!['income','balance','cashflow','gl','journals','tax','taxDetail','fx','exposure','expenses','payments','trial','dailyClosing','treasuryDaily','staffActivity','serviceLedger','seasonPerformance','saudiAgent','visaGroupFinance','egyptianPartners','managerExceptions','visaReconciliation','serviceProfit','supplierCosts','programProfitability','executive','apAging'].includes(k));return Pages.head('التقارير','التقارير مقسمة حسب الغرض بدل شبكة واحدة مزدحمة.')+`<div class="report-search-box"><input type="search" placeholder="ابحث عن تقرير..." data-filter-report-cards="1"></div><div id="reportGrid" class="clean-report-groups">${groups.map(([name,cards])=>`<section class="report-group"><h3>${name}</h3><div class="report-grid">${cards.filter(allowed).map(([k,n,d])=>`<button type="button" class="report-card" data-search="${esc((n+' '+d).toLowerCase())}" data-clean-action="reportRange" data-clean-kind="${k}"><div class="report-icon">${icon('reports')}</div><b>${n}</b><small>${d}</small></button>`).join('')}</div></section>`).join('')}</div>`}
+ reports(){
+    const groups: [string, [string,string,string[][]][]][] = [
+  [
+    "الإدارة والرقابة",
+    [
+      [
+        "الموقف المالي والرقابة",
+        "الربحية والسيولة والاستثناءات ونشاط الموظفين",
+        [
+          [
+            "executive",
+            "الموقف المالي للشركة",
+            "الربح والسيولة والالتزامات ومقارنة الفترات"
+          ],
+          [
+            "managerExceptions",
+            "المتابعة الإدارية والاستثناءات",
+            "مديونيات متأخرة واستحقاقات قريبة ومستندات غير مرحلة"
+          ],
+          [
+            "staffActivity",
+            "رقابة الموظفين",
+            "العمليات المسجلة حسب الموظف والفترة"
+          ]
+        ]
+      ]
+    ]
+  ],
+  [
+    "المحاسبة والمالية",
+    [
+      [
+        "قائمة الدخل",
+        "الإيرادات والمصروفات وصافي الربح",
+        [
+          [
+            "income",
+            "قائمة الدخل",
+            "الإيرادات والمصروفات وصافي النتيجة"
+          ]
+        ]
+      ],
+      [
+        "الميزانية العمومية",
+        "الأصول والخصوم وحقوق الملكية",
+        [
+          [
+            "balance",
+            "الميزانية",
+            "الأصول والخصوم وحقوق الملكية"
+          ]
+        ]
+      ],
+      [
+        "ميزان المراجعة",
+        "الأرصدة وحركات الحسابات",
+        [
+          [
+            "trial",
+            "ميزان المراجعة",
+            "الافتتاحي وحركة الفترة والختامي"
+          ]
+        ]
+      ],
+      [
+        "التدفقات النقدية",
+        "تشغيلي واستثماري وتمويلي",
+        [
+          [
+            "cashflow",
+            "التدفقات النقدية",
+            "تشغيلي / استثماري / تمويلي"
+          ]
+        ]
+      ],
+      [
+        "الدفاتر المحاسبية",
+        "الأستاذ العام والقيود اليومية",
+        [
+          [
+            "gl",
+            "الأستاذ العام",
+            "حركة الحسابات"
+          ],
+          [
+            "journals",
+            "القيود",
+            "سجل القيود"
+          ]
+        ]
+      ],
+      [
+        "تحليل المصروفات",
+        "تصنيف المصروفات وحركتها",
+        [
+          [
+            "expenses",
+            "المصروفات",
+            "تحليل المصروفات"
+          ]
+        ]
+      ],
+      [
+        "التقرير الضريبي",
+        "ملخص الضرائب وتفاصيل الفواتير",
+        [
+          [
+            "tax",
+            "ملخص الضرائب",
+            "المخرجات والمدخلات"
+          ],
+          [
+            "taxDetail",
+            "تفاصيل الضرائب",
+            "تفاصيل الفواتير"
+          ]
+        ]
+      ],
+      [
+        "العملات",
+        "فروق العملة والمراكز المفتوحة",
+        [
+          [
+            "fx",
+            "فروق العملة",
+            "محققة وغير محققة"
+          ],
+          [
+            "exposure",
+            "التعرض للعملات",
+            "المراكز المفتوحة"
+          ]
+        ]
+      ]
+    ]
+  ],
+  [
+    "الخزائن والبنوك",
+    [
+      [
+        "حركة الخزائن والإغلاق",
+        "القبض والصرف وحركة الخزن والإغلاق اليومي",
+        [
+          [
+            "treasuryDaily",
+            "الحركة اليومية للخزن",
+            "وارد وصادر"
+          ],
+          [
+            "collections",
+            "التحصيلات",
+            "سندات القبض"
+          ],
+          [
+            "payments",
+            "المدفوعات",
+            "سندات الصرف"
+          ],
+          [
+            "dailyClosing",
+            "الإغلاق اليومي",
+            "الرصيد والجرد والتحصيل لكل خزنة وعملة"
+          ]
+        ]
+      ]
+    ]
+  ],
+  [
+    "العملاء والموردون والمناديب",
+    [
+      [
+        "كشوف الحساب والمديونيات",
+        "التعاملات وأعمار مديونيات العملاء والموردين",
+        [
+          [
+            "partyTransactions",
+            "تفاصيل التعاملات",
+            "كشف الحساب حسب تعاملات الطرف الفعلية"
+          ],
+          [
+            "arAging",
+            "أعمار العملاء والمندوبين",
+            "استحقاقات الفواتير في تاريخ محدد"
+          ],
+          [
+            "apAging",
+            "أعمار مستحقات الموردين",
+            "الالتزامات في تاريخ محدد"
+          ]
+        ]
+      ],
+      [
+        "المبيعات والعمولات",
+        "حسب العميل والمندوب وعمولات المناديب",
+        [
+          [
+            "salesCustomer",
+            "المبيعات حسب العميل",
+            "تجميع المبيعات"
+          ],
+          [
+            "salesAgent",
+            "المبيعات حسب المندوب",
+            "مبيعات المندوبين"
+          ],
+          [
+            "commissions",
+            "العمولات",
+            "عمولات المندوبين"
+          ]
+        ]
+      ],
+      [
+        "تكاليف الموردين",
+        "تحليل التكلفة حسب المورد",
+        [
+          [
+            "supplierCosts",
+            "تكاليف الموردين",
+            "تكاليف حسب المورد"
+          ]
+        ]
+      ]
+    ]
+  ],
+  [
+    "السياحة والحج والعمرة",
+    [
+      [
+        "أداء وربحية البرامج",
+        "المقارنة المالية والإشغال والسعة",
+        [
+          [
+            "seasonPerformance",
+            "أداء الموسم والمقارنة المالية للبرامج",
+            "التحصيل والمستحقات والإشغال والربح المتوقع والمحقق"
+          ],
+          [
+            "programOccupancy",
+            "إشغال البرامج",
+            "السعة والمتاح"
+          ]
+        ]
+      ],
+      [
+        "ربحية الخدمات السياحية",
+        "البيع والوساطة والإيراد والتكلفة",
+        [
+          [
+            "serviceLedger",
+            "ربحية وأداء الخدمات السياحية",
+            "البيع والوساطة والإيراد والتكلفة والنتيجة"
+          ]
+        ]
+      ],
+      [
+        "التقرير الشامل للتأشيرات",
+        "المجموعات والحالات والموقف المالي والمطابقة",
+        [
+          [
+            "visaGroups",
+            "كشف مجموعات التأشيرات",
+            "أعداد وحالات أفراد كل دفعة"
+          ],
+          [
+            "visaStatus",
+            "حالات التأشيرات",
+            "حالة كل مسافر"
+          ],
+          [
+            "visaGroupFinance",
+            "الموقف المالي لمجموعات التأشيرات",
+            "الفواتير والتحصيل والتكلفة والربح الفعلي للمجموعات المستقلة"
+          ],
+          [
+            "visaReconciliation",
+            "مطابقة التأشيرات والفواتير",
+            "اكتشاف التأشيرات غير المفوترة والأرقام المتعارضة"
+          ]
+        ]
+      ],
+      [
+        "كشوف التشغيل السياحي",
+        "الحجوزات والمعتمرون والطيران والغرف والنقل والجوازات",
+        [
+          [
+            "bookings",
+            "الحجوزات",
+            "حالات الحجوزات"
+          ],
+          [
+            "travelers",
+            "المسافرون",
+            "الجوازات والتأشيرات"
+          ],
+          [
+            "flightManifest",
+            "كشف مسافري الطيران",
+            "الأسماء والرحلات وأرقام التذاكر"
+          ],
+          [
+            "roomingRegister",
+            "كشف توزيع الغرف",
+            "أسماء النزلاء والإقامات"
+          ],
+          [
+            "busRegister",
+            "كشف توزيع الحافلات",
+            "الأسماء والمسارات"
+          ],
+          [
+            "arrivals",
+            "الوصول والمغادرة",
+            "الرحلات والنقل حسب الفترة"
+          ],
+          [
+            "passportExpiry",
+            "انتهاء الجوازات",
+            "متابعة الصلاحية"
+          ]
+        ]
+      ],
+      [
+        "حسابات الوكلاء والشركاء",
+        "الوكيل السعودي والشركات المصرية والمناديب",
+        [
+          [
+            "saudiAgent",
+            "كشف حساب الوكيل السعودي",
+            "الفواتير والتحويلات والمقدمات حسب العملة"
+          ],
+          [
+            "egyptianPartners",
+            "الشركات المصرية والمندوبون",
+            "المجموعات وأعداد المعتمرين والموقف المالي حسب الطرف"
+          ]
+        ]
+      ]
+    ]
+  ]
+];
+    const allowed=([k])=>(k!=='staffActivity'||AccessControl.can('activity'))&&(k!=='trial'||AccessControl.can('trial','print'))&&(!['visaGroups','visaReconciliation','visaGroupFinance','egyptianPartners'].includes(k)||AccessControl.can('umrah-visas'))&&(Commercial.canViewCosts()||!['income','balance','cashflow','gl','journals','tax','taxDetail','fx','exposure','expenses','payments','trial','dailyClosing','treasuryDaily','staffActivity','serviceLedger','seasonPerformance','saudiAgent','visaGroupFinance','egyptianPartners','managerExceptions','visaReconciliation','serviceProfit','supplierCosts','programProfitability','executive','apAging'].includes(k));
+    const searchText = (value: string) => esc(value.toLowerCase());
+    const option = ([k,n,d]: string[], title: string, desc: string, single: boolean) => `<button type="button" class="${single?'report-card report-family report-single':'report-option'}" ${single?'data-report-family':''} data-report-option data-search="${searchText(title+' '+desc+' '+n+' '+d)}" data-clean-action="reportRange" data-clean-kind="${k}">${single?`<div class="report-icon">${icon('reports')}</div>`:''}<b>${single?title:n}</b><small>${single?desc:d}</small></button>`;
+    const family = ([title,desc,reports]: [string,string,string[][]]) => {
+        const visible = reports.filter(allowed);
+        if (!visible.length) return '';
+        if (reports.length === 1) return option(visible[0],title,desc,true);
+        return `<details class="report-family report-family-expand" data-report-family data-search="${searchText(title+' '+desc)}"><summary class="report-card"><div class="report-icon">${icon('reports')}</div><b>${title}</b><small>${desc}</small><span class="report-family-count">${visible.length} عرض</span></summary><div class="report-family-options">${visible.map(r=>option(r,title,desc,false)).join('')}</div></details>`;
+    };
+    const sections = groups.map(([name,families])=>{const cards=families.map(family).join('');return cards?`<section class="report-group"><h3>${name}</h3><div class="report-grid">${cards}</div></section>`:''}).join('');
+    return Pages.head('التقارير','اختر المجموعة ثم التقرير المطلوب، أو ابحث باسمه.')+`<div class="report-search-box"><input type="search" aria-label="البحث في التقارير" placeholder="ابحث عن تقرير..." data-filter-report-cards="1"></div><div id="reportGrid" class="clean-report-groups report-center-compact">${sections}<p class="empty-state report-no-results" data-report-empty hidden>لا توجد تقارير مطابقة للبحث.</p></div>`;
+    }
 
 };
 __set_CleanPages(CleanPages);
