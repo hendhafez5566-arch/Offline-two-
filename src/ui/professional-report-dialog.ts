@@ -30,11 +30,33 @@ function dateRange(preset: string, date: string) {
   }
 }
 
+const reportDocuments = {
+  invoice: { permission:'invoices', rows:() => Store.data().invoices, open:(id:string) => Print.invoice(id) },
+  receipt: { permission:'receipts', rows:() => Store.data().receipts, open:(id:string) => Print.voucher('receipt',id) },
+  payment: { permission:'payments', rows:() => Store.data().payments, open:(id:string) => Print.voucher('payment',id) },
+  expense: { permission:'expenses', rows:() => Store.data().expenses, open:(id:string) => Print.expense(id) },
+  quotation: { permission:'quotations', rows:() => Store.data().quotations, open:(id:string) => Print.quotation(id) },
+  purchaseOrder: { permission:'purchaseorders', rows:() => Store.data().purchaseOrders, open:(id:string) => Print.purchaseOrder(id) },
+  transfer: { permission:'treasury', rows:() => Store.data().transfers, open:(id:string) => Print.transfer(id) },
+  journal: { permission:'journal', rows:() => Store.data().journals, open:(id:string) => Print.journal(id) },
+};
+
+function reportDocument(reference: string) {
+  const separator = reference.indexOf(':');
+  const kind = separator < 0 ? 'invoice' : reference.slice(0,separator);
+  const id = separator < 0 ? reference : reference.slice(separator + 1);
+  if (!id || !Object.prototype.hasOwnProperty.call(reportDocuments,kind)) return;
+  const document = reportDocuments[kind as keyof typeof reportDocuments];
+  if (!AccessControl.can(document.permission,'print')) return;
+  return { document, id };
+}
+
 function tableMarkup(table: ReportTable) {
   const rows = table.rows.map((row, index) => `<tr>${row.map((value, column) => {
     const cell = typeof value === 'number' ? `<bdi dir="ltr">${fmt(value)}</bdi>` : esc(value);
-    const invoice = column === 0 && table.links?.[index] && AccessControl.can('invoices', 'print');
-    return `<td>${invoice ? `<span class="report-printed-reference">${cell}</span><button type="button" class="btn small ghost report-screen-only" data-report-invoice="${esc(table.links[index])}">${cell}</button>` : cell}</td>`;
+    const reference = column === (table.linkColumn ?? 0) ? table.links?.[index] : '';
+    const linked = reference && reportDocument(reference);
+    return `<td>${linked ? `<span class="report-printed-reference">${cell}</span><button type="button" class="btn small ghost report-screen-only" data-report-invoice="${esc(reference)}">${cell}</button>` : cell}</td>`;
   }).join('')}</tr>`).join('');
   return `<section class="executive-report-table"><h3>${esc(table.title)}</h3><div class="executive-table-scroll"><table class="print-table"><thead><tr>${table.headers.map(header => `<th scope="col">${/^\d+–\d+$/.test(header) ? `<bdi dir="ltr">${esc(header)}</bdi>` : esc(header)}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${table.headers.length}">لا توجد بيانات للفترة المحددة</td></tr>`}</tbody></table></div></section>`;
 }
@@ -112,11 +134,11 @@ export function openProfessionalReport(type: string) {
       };
       const detailed = data.get('detail') === 'yes';
       const economy = data.get('ink') === 'economy';
-      const selected = detailed ? result : { ...result, detail: undefined };
+      const selected = detailed ? result : { ...result, detail: undefined, evidence: undefined };
       const period = singleDay ? filters.to : `${filters.from || 'البداية'} — ${filters.to}`;
       const render = () => {
         const tools = '<div class="report-screen-only report-preview-actions"><button type="button" class="btn ghost" data-report-xlsx>تصدير Excel</button></div>';
-        Print.show(Print.wrap(result.title, `<div class="print-meta"><b>الفترة</b> <bdi>${esc(period)}</bdi></div>`, `${tools}<div class="${economy ? 'executive-economy' : ''}">${tableMarkup(selected.summary)}${selected.detail ? tableMarkup(selected.detail) : ''}</div>`), {
+        Print.show(Print.wrap(result.title, `<div class="print-meta"><b>الفترة</b> <bdi>${esc(period)}</bdi></div>`, `${tools}<div class="${economy ? 'executive-economy' : ''}">${tableMarkup(selected.summary)}${selected.detail ? tableMarkup(selected.detail) : ''}${selected.evidence ? tableMarkup(selected.evidence) : ''}</div>`), {
           type:'professionalReport', validate, supplierShare: type === 'saudiAgent' && !(file instanceof File && file.size) ? filters.providerId : '',
           orientation: Math.max(selected.summary.headers.length, selected.detail?.headers.length || 0) > 10 ? 'landscape' : undefined,
         });
@@ -135,7 +157,13 @@ export function openProfessionalReport(type: string) {
         });
         for (const button of preview.querySelectorAll<HTMLButtonElement>('[data-report-invoice]')) {
           button.addEventListener('click', () => {
-            try { validate(); Print.invoice(button.dataset.reportInvoice); }
+            try {
+              validate();
+              const link = reportDocument(button.dataset.reportInvoice);
+              const record = link?.document.rows().find(row => row.id === link.id);
+              if (!record || (branch && record.branchId && record.branchId !== branch)) throw new Error('المستند غير متاح في الفرع الحالي');
+              link.document.open(link.id);
+            }
             catch (error) { toast(error.message, 'error'); }
           });
         }

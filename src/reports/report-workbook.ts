@@ -31,13 +31,14 @@ function sheet(table: ReportTable) {
 }
 
 export function reportWorkbook(result: ReportResult) {
-  const tables = result.detail ? [result.summary, result.detail] : [result.summary];
+  const tables = [['الملخص', result.summary], ...(result.detail ? [['التفاصيل', result.detail]] : []),
+    ...(result.evidence ? [[result.evidence.sheetName || 'المستندات المكونة', result.evidence]] : [])] as [string,ReportTable][];
   const files: Record<string, string> = {
     '[Content_Types].xml': `<Types xmlns="${contentTypes}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${tables.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`,
     '_rels/.rels': `<Relationships xmlns="${relationships}"><Relationship Id="rId1" Type="${docRelationships}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
-    'xl/workbook.xml': `<workbook xmlns="${spreadsheet}" xmlns:r="${docRelationships}"><bookViews><workbookView/></bookViews><sheets>${tables.map((_, i) => `<sheet name="${i ? 'التفاصيل' : 'الملخص'}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`,
+    'xl/workbook.xml': `<workbook xmlns="${spreadsheet}" xmlns:r="${docRelationships}"><bookViews><workbookView/></bookViews><sheets>${tables.map(([name], i) => `<sheet name="${name}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`,
     'xl/_rels/workbook.xml.rels': `<Relationships xmlns="${relationships}">${tables.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${docRelationships}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}</Relationships>`,
   };
-  tables.forEach((table, index) => files[`xl/worksheets/sheet${index + 1}.xml`] = sheet(table));
+  tables.forEach(([,table], index) => files[`xl/worksheets/sheet${index + 1}.xml`] = sheet(table));
   return zipSync(Object.fromEntries(Object.entries(files).map(([path, body]) => [path, strToU8(declaration + body)])));
 }

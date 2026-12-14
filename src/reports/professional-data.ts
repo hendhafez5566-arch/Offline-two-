@@ -13,8 +13,8 @@ import { DB } from '../persistence/browser-store';
 import { AccessControl } from '../security/access-control';
 
 export type ReportCell = string | number;
-export type ReportTable = { title: string; headers: string[]; rows: ReportCell[][]; links?: string[] };
-export type ReportResult = { title: string; summary: ReportTable; detail?: ReportTable };
+export type ReportTable = { title: string; headers: string[]; rows: ReportCell[][]; links?: string[]; linkColumn?: number; sheetName?: string };
+export type ReportResult = { title: string; summary: ReportTable; detail?: ReportTable; evidence?: ReportTable };
 export type ReportFilters = { from: string; to: string; currency: string; programId?: string; seasonId?: string; providerId?: string; party?: string; sort?: string; externalStatement?: { reference:string; currency:string; debit:number; credit:number }[] };
 
 export const professionalReports: Record<string,string> = {
@@ -241,54 +241,78 @@ function executive({ from, to }: ReportFilters): ReportResult {
   AccessControl.requireCosts();
   const accounts = new Map(DB.data.accounts.map(account => [account.id, account]));
   const costIds = new Set(['5100', ...Accounting.descendants('5100')]);
-  const compute = (start: string, end: string) => {
+  const labels = ['الإيرادات المثبتة', 'صافي المبيعات المفوترة قبل الضريبة', 'تكاليف الخدمات', 'مجمل الربح', 'المصروفات التشغيلية', 'صافي الربح', 'هامش صافي الربح %', 'التحصيلات', 'المدفوعات'];
+  const evidence: ReportTable = {
+    title: 'القيود المكونة للمؤشرات', sheetName:'القيود',
+    headers: ['القيد', 'التاريخ', 'الفترة', 'الحساب', 'مدين', 'دائن', 'المؤشرات'],
+    rows: [], links: [],
+  };
+  const addEvidence = (line: ReportLedgerLine, period: string, indicators: string[]) => {
+    if (!indicators.length) return;
+    evidence.rows.push([line.journalNo,line.date,period,accounts.get(line.accountId)?.name || line.accountId,line.baseDebit,line.baseCredit,indicators.join('، ')]);
+    evidence.links.push('journal:' + line.journalId);
+  };
+  const compute = (start: string, end: string, period: string) => {
     let revenue = 0, sales = 0, cost = 0, expenses = 0, collections = 0, payments = 0;
     const activity = new Map<string, [number, number]>();
     for (const line of originalReferences(movements(start, end))) {
       if (['year-close', 'year-reopen'].includes(line.sourceType)) continue;
       const account = accounts.get(line.accountId);
       const net = line.baseDebit - line.baseCredit;
+      const indicators: string[] = [];
       if (account?.type === 'revenue' || account?.type === 'expense') {
         const key = line.costCenterId || '';
         const row = activity.get(key) || [0, 0];
         if (account.type === 'revenue') {
+          indicators.push(labels[0], labels[3], labels[5], labels[6]);
           revenue -= net;
           row[0] -= net;
         } else {
-          if (costIds.has(line.accountId)) cost += net;
-          else expenses += net;
+          if (costIds.has(line.accountId)) {
+            indicators.push(labels[2], labels[3]);
+            cost += net;
+          } else {
+            indicators.push(labels[4]);
+            expenses += net;
+          }
+          indicators.push(labels[5], labels[6]);
           row[1] += net;
         }
         activity.set(key, row);
       }
-      if (['invoice', 'invoice-adjustment'].includes(line.sourceType) && (account?.type === 'revenue' || line.accountId === '2700')) sales -= net;
+      if (['invoice', 'invoice-adjustment'].includes(line.sourceType) && (account?.type === 'revenue' || line.accountId === '2700')) { sales -= net; indicators.push(labels[1]); }
       if (account?.treasuryId && !line.baseOnly) {
-        if (line.sourceType === 'receipt') collections += net;
-        if (line.sourceType === 'payment') payments -= net;
+        if (line.sourceType === 'receipt') { collections += net; indicators.push(labels[7]); }
+        if (line.sourceType === 'payment') { payments -= net; indicators.push(labels[8]); }
       }
+      addEvidence(line, period, indicators);
     }
     return { values: [revenue, sales, cost, revenue - cost, expenses, revenue - cost - expenses, revenue ? (revenue - cost - expenses) / revenue * 100 : '—', collections, payments], activity };
   };
-  const current = compute(from, to);
+  const current = compute(from, to, 'الحالية');
   const previousEnd = from ? shiftReportDate(from, -1) : '';
   const duration = from ? Math.round((Date.parse(to) - Date.parse(from)) / 86400000) : 0;
-  const previous = previousEnd ? compute(shiftReportDate(previousEnd, -duration), previousEnd) : undefined;
+  const previous = previousEnd ? compute(shiftReportDate(previousEnd, -duration), previousEnd, 'السابقة') : undefined;
   const currency = DB.data.settings.baseCurrency;
-  const labels = ['الإيرادات المثبتة', 'صافي المبيعات المفوترة قبل الضريبة', 'تكاليف الخدمات', 'مجمل الربح', 'المصروفات التشغيلية', 'صافي الربح', 'هامش صافي الربح %', 'التحصيلات', 'المدفوعات'];
   const rows = labels.map((label, i) => [label, current.values[i], previous?.values[i] ?? '—']);
-  const balance = new Map<string, number>();
-  for (const line of movements('', to)) balance.set(line.accountId, (balance.get(line.accountId) || 0) + line.baseDebit - line.baseCredit);
-  const at = (id: string) => balance.get(id) || 0;
-  const focus: [string, number][] = [
-    ['أرصدة الخزن والبنوك', DB.data.treasuries.reduce((sum, t) => sum + at(Accounting.treasuryAccountId(t.id)), 0)],
-    ['مستحقات العملاء والمندوبين', at('1200') + at('1210')],
-    ['مستحقات الموردين', -at('2100')],
-    ['مقدمات العملاء والمندوبين', -at('2400') - at('2410')],
-    ['مقدمات الموردين', at('1400')],
-  ];
-  rows.push(...focus.map(([label, value]) => [label + ' حتى ' + to, value, '—']));
+  const closingGroups = [
+    {label:'أرصدة الخزن والبنوك', accounts:DB.data.treasuries.map(t => Accounting.treasuryAccountId(t.id)), sign:1},
+    {label:'مستحقات العملاء والمندوبين', accounts:['1200','1210'], sign:1},
+    {label:'مستحقات الموردين', accounts:['2100'], sign:-1},
+    {label:'مقدمات العملاء والمندوبين', accounts:['2400','2410'], sign:-1},
+    {label:'مقدمات الموردين', accounts:['1400'], sign:1},
+  ].map(group => ({...group, amount:0}));
+  const closingAccounts = new Map(closingGroups.flatMap(group => group.accounts.map(id => [id,group] as const)));
+  for (const line of movements('', to)) {
+    const group = closingAccounts.get(line.accountId);
+    if (!group) continue;
+    group.amount += group.sign * (line.baseDebit - line.baseCredit);
+    addEvidence(line,'حتى ' + to,[group.label]);
+  }
+  rows.push(...closingGroups.map(group => [group.label + ' حتى ' + to, group.amount, '—']));
   return {
     title: professionalReports.executive,
+    evidence,
     summary: { title: 'الملخص التنفيذي — ' + currency, headers: ['المؤشر', 'الفترة الحالية / رصيد الإقفال', 'الفترة السابقة'], rows },
     detail: {
       title: 'الإيرادات والنتيجة حسب مركز التكلفة',
@@ -523,6 +547,7 @@ function seasonPerformance({ from, to, programId, seasonId, sort }: ReportFilter
   const programs = DB.data.umrahPrograms.filter(program => (!branch || !program.branchId || branch === program.branchId)
     && (!programId || program.id === programId) && (!seasonId || program.seasonId === seasonId));
   const ids = new Set(programs.map(program => program.id));
+  const scoped = (record: {branchId?:string}) => !branch || !record.branchId || record.branchId === branch;
   const costIds = new Set(['5100', ...Accounting.descendants('5100')]);
   const centerIds = new Set(programs.map(program => program.costCenterId).filter(Boolean));
   for (const line of originalReferences(movements(from, to))) {
@@ -539,18 +564,20 @@ function seasonPerformance({ from, to, programId, seasonId, sort }: ReportFilter
   const occupancy = new Map<string, number>();
   const validBookingStates = ['confirmed','partiallyPaid','fullyPaid','docsPending','ready','checkedIn','traveling','returned','closed'];
   for (const booking of DB.data.umrahBookings) {
-    if (ids.has(booking.programId) && validBookingStates.includes(booking.status)) occupancy.set(booking.programId,
+    if (scoped(booking) && booking.active !== false && ids.has(booking.programId) && validBookingStates.includes(booking.status)) occupancy.set(booking.programId,
       (occupancy.get(booking.programId) || 0) + Number(booking.persons || 0));
   }
   const batches = new Map<string, number>();
   for (const batch of DB.data.umrahVisaBatches) {
-    if (ids.has(batch.programId) && batch.status !== 'cancelled') batches.set(batch.programId, (batches.get(batch.programId) || 0) + 1);
+    if (scoped(batch) && ids.has(batch.programId) && batch.active !== false && batch.status !== 'cancelled') batches.set(batch.programId, (batches.get(batch.programId) || 0) + 1);
   }
   const balances = invoiceBalancesAt(to,branch);
-  const bookingPrograms = new Map(DB.data.umrahBookings.filter(booking => ids.has(booking.programId) && booking.hostInvoiceId)
+  const bookingPrograms = new Map(DB.data.umrahBookings.filter(booking => scoped(booking) && ids.has(booking.programId) && booking.hostInvoiceId)
     .map(booking => [booking.hostInvoiceId,booking.programId]));
+  const commitments = DB.data.umrahSupplierCommitments.filter(row => scoped(row) && ids.has(row.programId) && row.active !== false && row.status !== 'cancelled');
+  const commitmentPrograms = new Map(commitments.filter(row => row.hostInvoiceId).map(row => [row.hostInvoiceId,row.programId]));
   const invoices = DB.data.invoices.flatMap(invoice => {
-    const program = invoice.programId || bookingPrograms.get(invoice.id);
+    const program = invoice.programId || bookingPrograms.get(invoice.id) || commitmentPrograms.get(invoice.id);
     const balance = balances.get(invoice.id);
     return program && ids.has(program) && balance ? [{ invoice,program,balance }] : [];
   });
@@ -593,12 +620,31 @@ function seasonPerformance({ from, to, programId, seasonId, sort }: ReportFilter
   const headers = ['البرنامج','الاسم','السفر','العودة','دفعات التأشيرات','المحجوز','السعة','المتاح','الإشغال %',
     'الإيراد','التكلفة المباشرة','مجمل الربح','مصروفات مرتبطة','صافي الربح','هامش %','الربح المتوقع','الحالة','مديونية العملاء'];
   if (programId) {
+    const segments = DB.data.umrahProgramSegments.filter(row => scoped(row) && row.programId === programId && row.active !== false);
+    const postedById = new Map(invoices.map(({invoice}) => [invoice.id,invoice]));
     const details = invoices.map(({invoice,balance}) => [invoice.no,invoice.kind==='supplier'?'مورد':'مبيعات',
       Actions.partyName(invoice.kind === 'supplier' ? 'supplier' : invoice.partyType || 'customer',invoice.partyId),
       invoice.date,invoice.currency,balance.net,balance.allocated,balance.remaining]);
     return {title,summary:{title:'نتيجة الفترة وإشغال البرنامج الحالي — ' + DB.data.settings.baseCurrency,headers,rows},
       detail:{title:'الفواتير والتحصيلات والمستحقات حتى '+to,headers:['الفاتورة','النوع','الطرف','التاريخ','العملة','الصافي','المسدد','المتبقي'],
-        rows:details,links:invoices.map(({invoice}) => invoice.id)}};
+        rows:details,links:invoices.map(({invoice}) => invoice.id)},
+      evidence:{
+        title:'مكونات البرنامج والتزامات الموردين',
+        headers:['مرجع المستند','الخدمة','البيان','المورد','بداية الخدمة','نهاية الخدمة','العملة','قيمة الالتزام','الحالة'],
+        rows:[
+          ...segments.map(row => ['—',sl(row.type),row.title || '—',row.supplierId ? Actions.partyName('supplier',row.supplierId) : '—',
+              row.start || '—',row.end || '—','—','—','مدرج بالبرنامج']),
+          ...commitments.map(row => {
+            const invoice = postedById.get(row.hostInvoiceId);
+            return [invoice?.no || '—',sl(row.category),row.description || '—',Actions.partyName('supplier',row.supplierId),
+              '—','—',row.currency || '—',row.total ?? '—',invoice ? 'مفوتر حتى ' + to : 'التزام تشغيلي'];
+          }),
+        ],
+        links:[
+          ...segments.map(() => ''),
+          ...commitments.map(row => postedById.has(row.hostInvoiceId) ? row.hostInvoiceId : ''),
+        ],
+      }};
   }
   const sums = [5,9,10,13].map(column => rows.reduce((sum,row) => sum + (typeof row[column] === 'number' ? Number(row[column]) : 0),0));
   return {title,summary:{title:'إجماليات النتائج المثبتة — ' + DB.data.settings.baseCurrency,
@@ -680,12 +726,33 @@ function managerExceptions(filters: ReportFilters): ReportResult {
     rows.push([invoice.no, 'فاتورة غير مرحلة', Actions.partyName(invoice.partyType || invoice.kind,invoice.partyId), invoice.date, invoice.currency, Invoices.total(invoice)]);
     links.push(invoice.id);
   }
+  if (AccessControl.can('umrah-visas','view') && AccessControl.can('invoices','view')) {
+    const visa = tourismReport('visaReconciliation',filters).detail;
+    visa?.rows.forEach((row,index) => {
+      rows.push([row[0], 'مطابقة التأشيرات', row[1], '—', '—', row[5]]);
+      links.push(visa.links?.[index] || '');
+    });
+  }
+  if (AccessControl.can('umrah-programs','view')) {
+    const season = seasonPerformance({...filters,programId:''}).detail;
+    season?.rows.forEach(row => {
+      const [program,name,departure] = row;
+      if (row[16] === 'خسارة') {
+        rows.push([program, 'برنامج خاسر', name, departure, DB.data.settings.baseCurrency, row[13]]);
+        links.push('');
+      }
+      if (departure >= filters.to && departure <= shiftReportDate(filters.to,7)) {
+        rows.push([program, 'رحلة قريبة — المقاعد المتاحة', name, departure, '—', row[7]]);
+        links.push('');
+      }
+    });
+  }
   const counts = new Map<string, number>();
   for (const row of rows) counts.set(String(row[1]), (counts.get(String(row[1])) || 0) + 1);
   return {
     title: professionalReports.managerExceptions,
     summary: { title: 'المراجعات المطلوبة', headers: ['الحالة', 'العدد'], rows: [...counts] },
-    detail: { title: 'المستندات التي تحتاج متابعة', headers: ['الفاتورة', 'الحالة', 'الطرف', 'التاريخ', 'العملة', 'المبلغ'], rows, links },
+    detail: { title: 'المستندات التي تحتاج متابعة', headers: ['الفاتورة', 'الحالة', 'الطرف', 'التاريخ', 'العملة', 'المبلغ أو الملاحظة'], rows, links },
   };
 }
 
@@ -694,6 +761,7 @@ function staffActivity({ from, to }: ReportFilters): ReportResult {
   AccessControl.requireCosts();
   const branch = BranchScope.currentId();
   const rows: ReportCell[][] = [];
+  const links: string[] = [];
   const summary = new Map<string, number[]>();
   for (const event of DB.data.auditLog || []) {
     if (branch && event.branchId && event.branchId !== branch) continue;
@@ -712,12 +780,16 @@ function staffActivity({ from, to }: ReportFilters): ReportResult {
     if (['update','edit'].includes(action)) counts[5]++;
     if (['cancel','void','reverse'].includes(action)) counts[6]++;
     summary.set(user, counts);
+    const documentType = ({ invoice:'invoice', receipt:'receipt', payment:'payment', expense:'expense',
+      quotation:'quotation', purchaseOrder:'purchaseOrder', transfer:'transfer', journal:'journal',
+    } as Record<string,string>)[type];
+    links.push(documentType && event.entityId ? documentType + ':' + event.entityId : '');
     rows.push([timestamp, user, sl(action), sl(type), event.entityNo || event.targetNo || event.entityId || '—', (event.changes || []).map((change: {label:string;before?:unknown;after?:unknown}) => `${change.label}: ${change.before ?? '—'} ← ${change.after ?? '—'}`).join('، ') || '—']);
   }
   return {
     title: professionalReports.staffActivity,
     summary: { title: 'نشاط الموظفين', headers: ['الموظف','الكل','فواتير','سندات قبض','سندات صرف','حجوزات','تعديلات','إلغاءات وعكس'], rows: Array.from(summary, ([user,counts]) => [user,...counts]) },
-    detail: { title: 'سجل العمليات', headers: ['التاريخ والتوقيت', 'الموظف', 'العملية', 'النوع', 'المرجع', 'التغييرات'], rows },
+    detail: { title: 'سجل العمليات', headers: ['التاريخ والتوقيت', 'الموظف', 'العملية', 'النوع', 'المرجع', 'التغييرات'], rows, links, linkColumn:4 },
   };
 }
 

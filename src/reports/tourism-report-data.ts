@@ -100,23 +100,38 @@ export function tourismReport(type: string, filters: ReportFilters): ReportResul
   }
   AccessControl.require('invoices', 'view');
   AccessControl.requireCosts();
-  const invoices = new Map(DB.data.invoices.filter(scope).map(x => [x.id, x]));
+  const postedInvoices = invoiceBalancesAt(filters.to,branch);
+  const invoices = new Map(DB.data.invoices.filter(invoice => scope(invoice) && postedInvoices.has(invoice.id)).map(x => [x.id, x]));
   const supplierBookings = new Set((DB.data.umrahSupplierCommitments || []).filter(scope)
-    .filter(c => c.category === 'visa' && c.hostInvoiceId && invoices.has(c.hostInvoiceId))
-    .filter(c => {
-      const invoice = invoices.get(c.hostInvoiceId);
-      return invoice.status !== 'draft' && invoice.status !== 'void' && invoice.status !== 'cancelled';
-    }).map(c => c.bookingId));
+    .filter(c => c.category === 'visa' && invoices.get(c.hostInvoiceId)?.kind === 'supplier').map(c => c.bookingId));
   const rows: ReportCell[][] = [];
   const links: string[] = [];
-  let issued = 0, invoiced = 0, missingInvoice = 0, missingCost = 0, unissuedInvoiced = 0, duplicate = 0, cancelled = 0;
+  let issued = 0, invoiced = 0, missingInvoice = 0, missingCost = 0, unissuedInvoiced = 0, duplicate = 0, cancelled = 0, quantityMismatch = 0, unverifiableQuantity = 0;
   for (const batch of selected) {
-    for (const item of groups.get(batch.id) || []) {
+    const members = groups.get(batch.id) || [];
+    const dedicatedSale = invoices.get(batch.salesInvoiceId);
+    if (dedicatedSale?.kind === 'customer' && dedicatedSale.sourceType === 'visa-batch' && dedicatedSale.sourceId === batch.id) {
+      const lineIds = new Set(dedicatedSale.lines.map(line => line.id));
+      const linkedMembers = members.filter(member => member.salesInvoiceId === dedicatedSale.id);
+      const validLineIds = new Set(linkedMembers.filter(member => lineIds.has(member.salesLineId)).map(member => member.salesLineId));
+      const quantity = dedicatedSale.lines.reduce((sum,line) => sum + (Number(line.qty) || 0),0);
+      const unknownLinks = linkedMembers.length !== validLineIds.size;
+      if (unknownLinks || linkedMembers.length !== quantity) {
+        quantityMismatch++;
+        rows.push([dedicatedSale.no, batch.no, '—', '—', sl(batch.status),
+          `كمية فاتورة المجموعة: ${quantity}؛ الأفراد المرتبطون: ${linkedMembers.length}؛ البنود المرتبطة دون تكرار: ${validLineIds.size}`]);
+        links.push(dedicatedSale.id);
+      }
+    } else if (members.some(member => invoices.get(member.salesInvoiceId || bookings.get(member.bookingId)?.hostInvoiceId)?.kind === 'customer')) {
+      // A package invoice can include lodging and flights; its total quantity is not a visa count.
+      unverifiableQuantity++;
+    }
+    for (const item of members) {
       const booking = bookings.get(item.bookingId);
       const sale = invoices.get(item.salesInvoiceId || booking?.hostInvoiceId);
-      const posted = sale?.kind === 'customer' && !['draft', 'void', 'cancelled'].includes(sale.status);
+      const posted = sale?.kind === 'customer';
       const costInvoice = invoices.get(item.supplierInvoiceId);
-      const costRecorded = supplierBookings.has(item.bookingId) || (costInvoice?.kind === 'supplier' && !['draft', 'void', 'cancelled'].includes(costInvoice.status));
+      const costRecorded = supplierBookings.has(item.bookingId) || costInvoice?.kind === 'supplier';
       const number = String(item.visaNo || '').trim();
       const exceptions: string[] = [];
       if (item.status === 'cancelled' || batch.status === 'cancelled') {
@@ -144,8 +159,8 @@ export function tourismReport(type: string, filters: ReportFilters): ReportResul
     title: tourismReports.visaReconciliation,
     summary: {
       title: 'ملخص مطابقة الدفعات',
-      headers: ['صادرة', 'مرتبطة بفواتير', 'تحتاج إثبات بيع', 'التكلفة غير مثبتة', 'مفوترة قبل الإصدار', 'أرقام مكررة', 'إلغاءات للمراجعة'],
-      rows: [[issued, invoiced, missingInvoice, missingCost, unissuedInvoiced, duplicate, cancelled]],
+      headers: ['صادرة', 'مرتبطة بفواتير', 'تحتاج إثبات بيع', 'التكلفة غير مثبتة', 'مفوترة قبل الإصدار', 'أرقام مكررة', 'إلغاءات للمراجعة', 'اختلاف كمية الفاتورة المستقلة', 'مجموعات تتطلب تحقق كمية يدويًا'],
+      rows: [[issued, invoiced, missingInvoice, missingCost, unissuedInvoiced, duplicate, cancelled, quantityMismatch, unverifiableQuantity]],
     },
     detail: { title: 'الحالات التي تحتاج مراجعة', headers: ['الفاتورة', 'المجموعة', 'المعتمر', 'رقم التأشيرة', 'الحالة', 'المراجعة'], rows, links },
   };

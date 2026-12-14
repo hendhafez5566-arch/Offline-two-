@@ -73,7 +73,11 @@ with tempfile.TemporaryDirectory() as directory:
           const afterReversal = report('arAging', '', '2026-03-02').summary.rows[0];
           const trial = report('trial', '2026-02-01', '2026-02-02').summary.rows[0];
           const daily = report('dailyClosing', '', '2026-02-01').summary.rows[0];
-          const executive = report('executive','2026-01-01','2026-01-31').summary.rows;
+          const executiveReport = report('executive','2026-01-01','2026-01-31');
+          const executive = executiveReport.summary.rows;
+          const revenues = executiveReport.evidence.rows.filter(row => row[2] === 'الحالية' && row[6].includes('الإيرادات المثبتة'));
+          if (revenues.reduce((sum,row) => sum + row[5] - row[4],0) !== executive[0][1]) throw Error('Executive evidence does not reconcile');
+          if (!executiveReport.evidence.links.every(link => link.startsWith('journal:'))) throw Error('Missing source journal reference');
           return {january, february, afterReversal, trial, daily, executive};
         }""")
         assert values["january"][:4] == ["EGP", 1000, 0, 1000], values
@@ -115,7 +119,15 @@ with tempfile.TemporaryDirectory() as directory:
           const previousGroups = professionalReport('visaGroupFinance',{from:'2026-03-01',to:'2026-03-31',currency:''});
           if (cost.date > '2026-03-31' && previousGroups.summary.rows.find(row => row[1]===first.no)[6] !== 'غير مثبت') throw Error('Future invoice found in historical group finance');
           const groupsFinance = professionalReport('visaGroupFinance',{from:'2026-03-01',to:cost.date,currency:''});
-          const report = professionalReport('visaReconciliation', {from:'2026-03-01',to:'2026-03-31',currency:''});
+          const cutoff = {from:'2026-03-01',to:cost.date,currency:''};
+          const report = professionalReport('visaReconciliation', cutoff);
+          const member = DB.data.umrahVisaItems.find(item => item.salesInvoiceId === sales.id);
+          const originalLine = member.salesLineId;
+          member.salesLineId = 'missing-test-line';
+          const mismatched = professionalReport('visaReconciliation', cutoff);
+          if (mismatched.summary.rows[0][7] !== 1 || !mismatched.detail.links.includes(sales.id)) throw Error('Quantity mismatch was not linked to the invoice');
+          member.salesLineId = originalLine;
+          if (report.summary.rows[0][7] !== 0) throw Error('Valid quantities reported as mismatches');
           return {first:first.id, blocked, groupSizes:groups.map(g => DB.data.umrahVisaItems.filter(x => x.batchId===g.id).length),
             sale:Invoices.total(sales), cost:Invoices.total(cost), currency:cost.currency,
             summary:report.summary.rows[0], profit:groupsFinance.summary.rows.find(row => row[1] === first.no).at(-1), supplier:supplierResult.summary.rows[0], external:external.summary.rows[0]};
@@ -272,7 +284,7 @@ with tempfile.TemporaryDirectory() as directory:
                 visual.set_content(content)
                 assert visual.locator('table').count()
                 evidence.append(key)
-                if key in {"executive","visaStatus","visaGroupFinance","seasonPerformance","saudiAgent"}:
+                if os.environ.get("ELHAFEZ_ALL_EXPORTS") == "1" or key in {"executive","visaStatus","visaGroupFinance","seasonPerformance","saudiAgent"}:
                     visual.pdf(path=output / f"{key}.pdf",format='A4',prefer_css_page_size=True,print_background=True)
                     page.screenshot(path=output / f"{key}-desktop.png",animations="disabled")
                     with page.expect_download() as download:
@@ -281,6 +293,15 @@ with tempfile.TemporaryDirectory() as directory:
                     page.set_viewport_size({"width":390,"height":844})
                     page.screenshot(path=output / f"{key}-mobile.png",animations="disabled")
                     page.set_viewport_size({"width":1440,"height":900})
+            page.evaluate("Print.close(); fixture.openProfessionalReport('executive')")
+            page.locator('#modalForm [name=from]').fill("2026-01-01")
+            page.locator('#modalForm [name=to]').fill("2026-12-31")
+            page.locator('#modalForm button[type=submit]').click()
+            journal = page.locator('#printBody [data-report-invoice^="journal:"]').first
+            journal.wait_for()
+            assert "data-report-invoice" not in page.evaluate("async () => (await Print.printPayload()).html")
+            journal.click()
+            page.wait_for_function("Print.currentContext?.type === 'journal'")
             (output / "reports-verified.json").write_text(json.dumps(evidence),encoding="utf-8")
             page.evaluate("Print.close()")
             restricted = page.evaluate("""() => {
@@ -292,14 +313,14 @@ with tempfile.TemporaryDirectory() as directory:
             }""")
             assert restricted
         baseline = subprocess.check_output(["git", "show", "a2b7b5e:dist/app.js"], cwd=ROOT)
-        old_bundle = baseline + b"\n;globalThis.oldFixture={DB,Auth,Invoices,Transactions,Backup};"
+        old_bundle = baseline + b"\n;globalThis.oldFixture={DB,Auth,Invoices,Transactions,Backup,DataStore};"
         old = browser.new_page(service_workers="block")
         old.route("https://elhafez.test/**", lambda route: route.fulfill(
             path=ROOT / "dist/index.html", content_type="text/html"
         ) if route.request.url.endswith("/index.html") else route.abort())
         old.route("**/app.js*", lambda route: route.fulfill(body=old_bundle, content_type="text/javascript"))
         old.goto("https://elhafez.test/index.html")
-        old.wait_for_function("window.oldFixture?.DB?.data")
+        old.wait_for_function("oldFixture?.DB?.durableRevision > 0 && oldFixture.DB.durableRevision === oldFixture.DB.saveRevision && !oldFixture.DB.pendingSaves")
         old_backup = old.evaluate("""async () => {
           const {DB,Auth,Invoices,Transactions,Backup} = oldFixture;
           DB.data.meta.setupComplete = true;
@@ -318,7 +339,7 @@ with tempfile.TemporaryDirectory() as directory:
         ) if route.request.url.endswith("/index.html") else route.abort())
         updated.route("**/app.js*", lambda route: route.fulfill(path=bundle, content_type="text/javascript"))
         updated.goto("https://elhafez.test/index.html")
-        updated.wait_for_function("window.fixture?.DB?.data")
+        updated.wait_for_function("fixture?.DB?.durableRevision > 0 && fixture.DB.durableRevision === fixture.DB.saveRevision && !fixture.DB.pendingSaves")
         current_backup = updated.evaluate("""async ({invoiceId,backup}) => {
           const {Backup,DB} = fixture;
           const file = new File([JSON.stringify(backup)], 'baseline.json', {type:'application/json'});
@@ -328,12 +349,12 @@ with tempfile.TemporaryDirectory() as directory:
           return Backup.build('backup',{sourceData:DB.data});
         }""", old_backup)
         rollback = browser.new_page(service_workers="block")
-        rollback.route("https://elhafez.test/**", lambda route: route.fulfill(
+        rollback.route("https://rollback.elhafez.test/**", lambda route: route.fulfill(
             path=ROOT / "dist/index.html", content_type="text/html"
         ) if route.request.url.endswith("/index.html") else route.abort())
         rollback.route("**/app.js*", lambda route: route.fulfill(body=old_bundle, content_type="text/javascript"))
-        rollback.goto("https://elhafez.test/index.html")
-        rollback.wait_for_function("window.oldFixture?.DB?.data")
+        rollback.goto("https://rollback.elhafez.test/index.html")
+        rollback.wait_for_function("async () => window.oldFixture?.DB?.data && !oldFixture.DB.pendingSaves && Number((await oldFixture.DataStore.localGet())?.meta?.storageRevision || 0) === oldFixture.DB.durableRevision")
         returned = rollback.evaluate("""async ({backup,id}) => {
           const {Backup,DB} = oldFixture;
           const file = new File([JSON.stringify(backup)], 'upgraded.json', {type:'application/json'});
