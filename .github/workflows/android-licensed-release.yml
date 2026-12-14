@@ -1,0 +1,83 @@
+name: Elhafez Accounting Licensed Release
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/professional-reports-printing]
+    paths:
+      - 'android/**'
+      - 'src/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'scripts/**'
+      - '.github/workflows/android-licensed-release.yml'
+permissions:
+  contents: read
+jobs:
+  licensed-release:
+    runs-on: ubuntu-latest
+    env:
+      ELHAFEZ_APP_ID: com.elhafez.tourism.erp.licensed.mobile
+      ELHAFEZ_LICENSE_REQUIRED: 'true'
+      ELHAFEZ_KEYSTORE_FILE: ${{ runner.temp }}/elhafez-licensed-release.jks
+      ELHAFEZ_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ELHAFEZ_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ELHAFEZ_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Require original signing credentials and validate owner key
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$ELHAFEZ_KEYSTORE_PASSWORD" ] || [ -z "$ELHAFEZ_KEY_ALIAS" ] || [ -z "$ELHAFEZ_KEY_PASSWORD" ]; then
+            echo "::error::Original customer Release signing credentials are required; no Debug fallback is allowed."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$ELHAFEZ_KEYSTORE_FILE"
+          chmod 600 "$ELHAFEZ_KEYSTORE_FILE"
+          KEY="$(tr -d '\r\n' < android/license-owner-public-key.txt)"
+          python -c 'import base64,sys; k=sys.argv[1]; sys.stdout.buffer.write(base64.b64decode(k + "=" * (-len(k) % 4), altchars=b"-_", validate=True))' "$KEY" | openssl pkey -pubin -inform DER -noout
+          echo "ELHAFEZ_LICENSE_PUBLIC_KEY=$KEY" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm run test:offline-all
+      - run: npm run mobile:sync
+      - name: Build signed licensed customer APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease
+      - name: Verify customer package, embedded owner key and original signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find android/app/build/outputs/apk/release -name '*.apk' -type f | head -n 1)"
+          test -n "$APK"
+          SIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          AAPT="$(dirname "$SIGNER")/aapt"
+          "$SIGNER" verify --print-certs "$APK" | tee "$RUNNER_TEMP/license-apk-certs.txt"
+          grep -Fqi 'Signer #1 certificate SHA-256 digest: 8137afc475c6b677d9bd525eac1dc9164ad387bf5e097dfe413b70fab84f222e' "$RUNNER_TEMP/license-apk-certs.txt"
+          "$AAPT" dump badging "$APK" | grep -F "package: name='com.elhafez.tourism.erp.licensed.mobile'"
+          python - "$APK" <<'PY'
+          import os, re, sys, zipfile
+          key = os.environ["ELHAFEZ_LICENSE_PUBLIC_KEY"].encode("ascii")
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              dex = [apk.read(n) for n in apk.namelist() if re.fullmatch(r"classes[0-9]*\.dex", n)]
+              assert any(key in d for d in dex), "Configured owner key missing from compiled APK"
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Elhafez-Accounting-Licensed-Release-${{ github.sha }}
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f "$ELHAFEZ_KEYSTORE_FILE"
