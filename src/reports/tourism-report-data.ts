@@ -111,10 +111,10 @@ export function tourismReport(type: string, filters: ReportFilters): ReportResul
     const members = groups.get(batch.id) || [];
     const dedicatedSale = invoices.get(batch.salesInvoiceId);
     if (dedicatedSale?.kind === 'customer' && dedicatedSale.sourceType === 'visa-batch' && dedicatedSale.sourceId === batch.id) {
-      const lineIds = new Set(dedicatedSale.lines.map(line => line.id));
+      const lineIds = new Set(dedicatedSale.lines.map((line: {id:string}) => line.id));
       const linkedMembers = members.filter(member => member.salesInvoiceId === dedicatedSale.id);
       const validLineIds = new Set(linkedMembers.filter(member => lineIds.has(member.salesLineId)).map(member => member.salesLineId));
-      const quantity = dedicatedSale.lines.reduce((sum,line) => sum + (Number(line.qty) || 0),0);
+      const quantity = dedicatedSale.lines.reduce((sum: number,line: {qty:number}) => sum + (Number(line.qty) || 0),0);
       const unknownLinks = linkedMembers.length !== validLineIds.size;
       if (unknownLinks || linkedMembers.length !== quantity) {
         quantityMismatch++;
