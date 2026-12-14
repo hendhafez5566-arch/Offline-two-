@@ -32,7 +32,7 @@ jobs:
           export ELHAFEZ_KEYSTORE_FILE="$RUNNER_TEMP/elhafez-licensed-release.jks"
           echo "ELHAFEZ_KEYSTORE_FILE=$ELHAFEZ_KEYSTORE_FILE" >> "$GITHUB_ENV"
           if [ -z "$KEYSTORE_B64" ] || [ -z "$ELHAFEZ_KEYSTORE_PASSWORD" ] || [ -z "$ELHAFEZ_KEY_ALIAS" ] || [ -z "$ELHAFEZ_KEY_PASSWORD" ]; then
-            echo "::error::Original customer Release signing credentials are required; no Debug fallback is allowed."
+            echo "::error::Permanent customer Release signing credentials are required; no Debug fallback is allowed."
             exit 1
           fi
           printf '%s' "$KEYSTORE_B64" | base64 -d > "$ELHAFEZ_KEYSTORE_FILE"
@@ -56,7 +56,7 @@ jobs:
           cd android
           chmod +x gradlew
           ./gradlew :app:assembleRelease
-      - name: Verify customer package, embedded owner key and original signing certificate
+      - name: Verify customer package, embedded owner key and permanent signing certificate
         shell: bash
         run: |
           set -euo pipefail
@@ -65,7 +65,7 @@ jobs:
           SIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
           AAPT="$(dirname "$SIGNER")/aapt"
           "$SIGNER" verify --print-certs "$APK" | tee "$RUNNER_TEMP/license-apk-certs.txt"
-          grep -Fqi 'Signer #1 certificate SHA-256 digest: 8137afc475c6b677d9bd525eac1dc9164ad387bf5e097dfe413b70fab84f222e' "$RUNNER_TEMP/license-apk-certs.txt"
+          grep -Fqi 'Signer #1 certificate SHA-256 digest: 520780fc47a1ebf76b5788478a614f7abe3bc389eb9a911e160a0d81371a9f0d' "$RUNNER_TEMP/license-apk-certs.txt"
           "$AAPT" dump badging "$APK" | grep -F "package: name='com.elhafez.tourism.erp.licensed.mobile'"
           python - "$APK" <<'PY'
           import os, re, sys, zipfile
