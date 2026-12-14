@@ -1,0 +1,9 @@
+# Licensed Android regression — 32.5.82 Activity vs 32.5.83 Reports
+
+The user-provided APKs differ beyond their tracked Git revisions. The v32.5.82 Activity APK contains native Telegram delivery, direct pairing, event filters, pending delivery, richer activity cards and invoice/voucher lifecycle views which are absent from the v32.5.83 reports APK. The tracked report branch was based on the v32.5.77 source; the exact later Activity source is not present in the inspected branch history. Do not claim a specific intentional deletion.
+
+Recovery must preserve report definitions, XLSX export, standalone visa groups, current permission checks, dated allocation and reversal fixes, app ID, and permanent signing certificate. Restore the old features at the source level; recover native TelegramDelivery/LicenseScreen and related bridge and TypeScript changes from the exact Activity build or port with parity tests. A separately repaired APK may be evaluated on a device but is not evidence that a clean source build contains these features.
+
+The licensed release workflow now runs a presence guard against the final APK. This deliberately blocks publication until the recovered functionality is present. Passing the presence guard does not prove real Telegram delivery, license renewal, Android install/update, data integrity or accounting acceptance. Never store the signing private key or bot token in Git.
+
+Required functional acceptance: direct private bot pairing, event selection, queued events after connectivity returns, acknowledgements/no repeated successful deliveries, test send/unlink, create/edit draft audit, WhatsApp share-launch audit, invoice/voucher details, customer/supplier permissions, booking balances, new report exports, native licensing, and update on a real Android device.

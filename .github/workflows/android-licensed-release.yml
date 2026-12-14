@@ -74,6 +74,11 @@ jobs:
               dex = [apk.read(n) for n in apk.namelist() if re.fullmatch(r"classes[0-9]*\.dex", n)]
               assert any(key in d for d in dex), "Configured owner key missing from compiled APK"
           PY
+      - name: Reject lost Activity APK capabilities or missing reports
+        shell: bash
+        run: |
+          APK="$(find android/app/build/outputs/apk/release -name '*.apk' -type f | head -n 1)"
+          python scripts/licensed-apk-feature-parity.py "$APK"
       - uses: actions/upload-artifact@v4
         with:
           name: Elhafez-Accounting-Licensed-Release-${{ github.sha }}
