@@ -12,7 +12,7 @@
   "scripts/application-workflow-check.mjs": "bd3c4c9493d118497e61eab7a036725023b22b6b186eee946b627abca8a2e019",
   "scripts/architecture-check.mjs": "54d34214d9eac68cdc85426d4bee3401e33547b3218e6368c13776927e6b49b5",
   "scripts/archive-smoke.mjs": "02cdfdb874a520ef350e48514537ffab452f1bd5c1a4e17a11a2b85fe50189b6",
-  "scripts/autosnapshot-smoke.mjs": "19357076eada6023c271dbcd9fb52f46666246a337f920bc5fc965686f87f5f8",
+  "scripts/autosnapshot-smoke.mjs": "1e367009b0dc58cc52d233f4edace9202b2de44885593f77f4902111310cc2b2",
   "scripts/brand-asset-smoke.mjs": "15f6522d6038252c794e8953c61139c68d623599ef6297ddde8a50e15c918741",
   "scripts/business-workflow-check.mjs": "5f5f3fe80f16df80599d8392b8f866bd33ee4775462a9889ad631f6a4b6bb888",
   "scripts/cancel-integrity-smoke.mjs": "a41ebb7d51fccdcc2daca5253905bd70dbfb89f7b180e7dbf8db9dca34de6bd0",

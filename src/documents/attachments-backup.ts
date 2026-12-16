@@ -63,7 +63,7 @@ const Backup={
  async normalizeLegacy(raw){if(raw?.formatVersion>=4&&(raw?.format==='erp-professional-suite-backup'||raw?.format==='erp-professional-suite-archive'))return raw;if(raw?.format==='erp-professional-suite-portable'||raw?.format==='erp-professional-suite-backup'){const files=raw.files||[],attachments=[],blobMap=new Map<string,any>();for(const f of files){const blob=this.base64ToBlob(f.data,f.mime),hash=await this.blobHash(blob);attachments.push({id:f.id,name:f.name||f.id,mime:f.mime||'',size:blob.size,sha256:hash});if(!blobMap.has(hash))blobMap.set(hash,{sha256:hash,mime:f.mime||'',size:blob.size,data:f.data})}return{...raw,format:raw.kind==='archive'?'erp-professional-suite-archive':'erp-professional-suite-backup',formatVersion:4,attachments,blobs:[...blobMap.values()]}}return{format:'legacy',formatVersion:1,kind:'backup',data:raw,attachments:[],blobs:[]}},
  async verifyPackage(pkg){const data=pkg.data;if(!data||!Array.isArray(data.accounts)||!Array.isArray(data.users))throw new Error('ملف النسخة غير صالح');const blobMap=new Map<string,any>((pkg.blobs||[]).map((x:any)=>[x.sha256,x] as [string,any]));const ids=new Set((pkg.attachments||[]).map(x=>x.id));for(const a of data.attachments||[])if(!ids.has(a.id))throw new Error(`النسخة غير مكتملة: محتوى المرفق ${a.fileName||a.id} مفقود`);for(const a of pkg.attachments||[]){const b=blobMap.get(a.sha256);if(!b)throw new Error(`النسخة غير مكتملة: مرفق ${a.name||a.id} مفقود`);const blob=this.base64ToBlob(b.data,b.mime||a.mime),hash=await this.blobHash(blob);if(hash!==a.sha256||blob.size!==N(a.size))throw new Error(`فشل فحص سلامة المرفق ${a.name||a.id}`)}if(pkg.checksum){const check=await this.checksum(JSON.stringify({data:pkg.data,attachments:pkg.attachments||[],blobs:pkg.blobs||[]}));if(check!==pkg.checksum)throw new Error('فشل فحص سلامة الملف؛ النسخة قد تكون تالفة أو ناقصة')}return true},
  async read(file){if(!file)throw new Error('اختر ملف النسخة');let raw;try{raw=JSON.parse(await file.text())}catch(_){throw new Error('الملف غير صالح أو غير قابل للقراءة')}const pkg=await this.normalizeLegacy(raw);await this.verifyPackage(pkg);const d=pkg.data;if(d.meta?.schema!==APP.schema&&d.meta?.schema!=='erp-professional-suite-v8')throw new Error('ملف النسخة غير متوافق مع هذا النظام');const currentCompany=S(DB.data?.company?.companyId||DB.data?.license?.companyId||''),fileCompany=S(pkg.companyId||d.company?.companyId||d.license?.companyId||'');if(currentCompany&&fileCompany&&currentCompany!==fileCompany)throw new Error('هذه النسخة تخص شركة مختلفة ولا يمكن فتحها هنا');return pkg},
- async restorePackage(pkg){if(pkg.kind==='archive')throw new Error('ملف الأرشيف للعرض فقط ولا يمكن استعادته كبيانات تشغيل');await this.verifyPackage(pkg);const d=deep(pkg.data),blobMap=new Map<string,any>((pkg.blobs||[]).map((x:any)=>[x.sha256,x] as [string,any]));d.meta={...(d.meta||{}),schema:APP.schema,version:APP.version,setupComplete:d.meta?.setupComplete!==false,restoredAt:now(),restoredFrom:'backup'};if(ServerStore.available===true||ServerStore.remoteRequired?.()){if(!(await ServerStore.probe(true))||!ServerStore.authenticated)throw new Error('يجب تسجيل الدخول كمدير لاستعادة النسخة');for(const f of pkg.attachments||[]){const b=blobMap.get(f.sha256),blob=this.base64ToBlob(b.data,b.mime||f.mime),file=new File([blob],f.name||f.id,{type:f.mime||b.mime||'application/octet-stream'});await AttachmentStore.put(f.id,file)}const r=await ServerStore.restoreState(d,(pkg.attachments||[]).map(f=>f.id));if(!r?.ok)throw new Error('تعذر استعادة النسخة على الخادم');await AttachmentStore.clear();if(!(await DataStore.localPut(d)))throw new Error('تعذر حفظ بيانات النسخة المستعادة');try{sessionStorage.removeItem(APP.session)}catch(_){}toast('تمت استعادة النسخة بنجاح. سيتم إعادة تسجيل الدخول.','ok');setTimeout(()=>location.reload(),700);return r}await AutoSnapshot.beforePackageRestore(d);DB.beginRestore();
+ async restorePackage(pkg){if(pkg.kind==='archive')throw new Error('ملف الأرشيف للعرض فقط ولا يمكن استعادته كبيانات تشغيل');await this.verifyPackage(pkg);const d=deep(pkg.data),blobMap=new Map<string,any>((pkg.blobs||[]).map((x:any)=>[x.sha256,x] as [string,any]));d.meta={...(d.meta||{}),schema:APP.schema,version:APP.version,setupComplete:d.meta?.setupComplete!==false,restoredAt:now(),restoredFrom:'backup'};clearOffsiteConfirmation(d);if(ServerStore.available===true||ServerStore.remoteRequired?.()){if(!(await ServerStore.probe(true))||!ServerStore.authenticated)throw new Error('يجب تسجيل الدخول كمدير لاستعادة النسخة');for(const f of pkg.attachments||[]){const b=blobMap.get(f.sha256),blob=this.base64ToBlob(b.data,b.mime||f.mime),file=new File([blob],f.name||f.id,{type:f.mime||b.mime||'application/octet-stream'});await AttachmentStore.put(f.id,file)}const r=await ServerStore.restoreState(d,(pkg.attachments||[]).map(f=>f.id));if(!r?.ok)throw new Error('تعذر استعادة النسخة على الخادم');await AttachmentStore.clear();if(!(await DataStore.localPut(d)))throw new Error('تعذر حفظ بيانات النسخة المستعادة');try{sessionStorage.removeItem(APP.session)}catch(_){}showBackupWarningAfterRestore();toast('تمت استعادة النسخة بنجاح. سيتم إعادة تسجيل الدخول.','ok');setTimeout(()=>location.reload(),700);return r}await AutoOps.take('before-restore');DB.beginRestore();
  try{
  await DB.saveQueue;
  await DataStore.withLock(async()=>{
@@ -74,6 +74,7 @@ const Backup={
  await RestoreJournal.commit(staged,files,previous,oldFiles,DB.durableRevision);DB.installRestoredState(staged);
  });
  }finally{DB.finishRestore()}
+ showBackupWarningAfterRestore();
  toast('تمت استعادة النسخة على الجهاز','ok');setTimeout(()=>location.reload(),500);return{ok:true}},
  async import(file){const pkg=await this.read(file);return this.restorePackage(pkg)}
 };
@@ -114,9 +115,24 @@ function emptySnapshotIndex(): SnapshotIndex {
  return {format:'erp-autosnapshot-index',version:1,entries:[]};
 }
 
-function parseSnapshotIndex(value: SnapshotIndex): SnapshotIndex {
- return value?.format === 'erp-autosnapshot-index' && value.version === 1 && Array.isArray(value.entries)
-  ? value : emptySnapshotIndex();
+function parseSnapshotIndex(value: SnapshotIndex | undefined, stored = value !== undefined): SnapshotIndex {
+ if(!stored)return emptySnapshotIndex();
+ const invalidIndex='فهرس النسخ التلقائية تالف أو غير قابل للقراءة؛ لم يتم حذف أي نسخة.';
+ if(value?.format!=='erp-autosnapshot-index' || value.version!==1 || !Array.isArray(value.entries)){
+  throw new Error(invalidIndex);
+ }
+ let previousEpoch=Infinity;
+ for(const entry of value.entries){
+  const epoch=Date.parse(entry?.takenAt);
+  if(!entry || !Number.isFinite(epoch) || epoch>=previousEpoch || entry.key!=='autosnapshot:'+epoch ||
+    !['startup','scheduled','manual','before-restore'].includes(entry.reason) ||
+    typeof entry.checksum!=='string' || !entry.checksum || !Number.isSafeInteger(entry.bytes) || entry.bytes<0 ||
+    typeof entry.appVersion!=='string'){
+   throw new Error(invalidIndex);
+  }
+  previousEpoch=epoch;
+ }
+ return value;
 }
 
 function snapshotRequest<T>(request: IDBRequest<T>): Promise<T> {
@@ -134,7 +150,7 @@ function changeSnapshotIndex(db: IDBDatabase, change: (index: SnapshotIndex, sto
   let index: SnapshotIndex;
   let failure: unknown;
   keys.onsuccess=()=>{
-   try{index=change(parseSnapshotIndex(request.result),store,keys.result)}
+   try{index=change(parseSnapshotIndex(request.result,keys.result.includes(SNAPSHOT_INDEX_KEY)),store,keys.result)}
    catch(error){failure=error;tx.abort()}
   };
   tx.onerror=event=>{failure=failure || (event.target as IDBRequest).error};
@@ -148,13 +164,14 @@ function isSnapshotAdmin() {
  return user?.role==='admin' || user?.permissions?.all;
 }
 
-function backupDeviceMetadata() {
- const meta=DB.data.meta;
- return {
-  lastOffsiteBackupAt:meta.lastOffsiteBackupAt,lastOffsiteBackupName:meta.lastOffsiteBackupName,
-  lastLocalExportAt:meta.lastLocalExportAt,lastLocalExportName:meta.lastLocalExportName,
-  lastSnapshotAt:meta.lastSnapshotAt,lastSnapshotReason:meta.lastSnapshotReason
- };
+function clearOffsiteConfirmation(state: SnapshotState) {
+ delete state.meta.lastOffsiteBackupAt;
+ delete state.meta.lastOffsiteBackupName;
+}
+
+function showBackupWarningAfterRestore() {
+ try{sessionStorage.removeItem(WARNING_DISMISSED_KEY)}catch{}
+ AutoSnapshot.refreshDisplay();
 }
 
 const AutoSnapshot={
@@ -171,7 +188,7 @@ const AutoSnapshot={
   return {
    latest,count:snapshotIndex.entries.filter(entry=>!entry.corrupt).length,keep:AUTOSNAPSHOT_KEEP,
    corrupt:snapshotIndex.entries.some(entry=>entry.corrupt),
-   quota:snapshotIndex.blockedReason==='quota'||snapshotBlockedUntil>Date.now(),
+   quota:Math.max(snapshotBlockedUntil,snapshotIndex.blockedUntil||0)>Date.now(),
    staleDays:days*DAY_MS>=AUTOSNAPSHOT_STALE_MS?days:0,
    localExportAt:meta?.lastLocalExportAt,offsiteBackupAt:meta?.lastOffsiteBackupAt
   };
@@ -258,7 +275,7 @@ const AutoSnapshot={
  },
  async restoreLatest(){
   if(!isSnapshotAdmin())throw new Error('هذه العملية متاحة لمدير النظام فقط');
-  if(snapshotRestoreInProgress || DB.restoring)return;
+  if(snapshotRestoreInProgress || DB.restoring)throw new Error('الاستعادة جارية بالفعل؛ انتظر اكتمالها.');
   snapshotRestoreInProgress=true;
   try{
    const [latest]=await this.list();
@@ -270,7 +287,7 @@ const AutoSnapshot={
    await DB.saveQueue;
    const expectedRevision=DB.durableRevision;
    if(!await this.take('before-restore'))throw new Error(this.status().quota?QUOTA_MESSAGE:'تعذر حفظ نسخة من الوضع الحالي قبل الاستعادة.');
-   if(DB.restoring)return;
+   if(DB.restoring)throw new Error('الاستعادة جارية بالفعل؛ انتظر اكتمالها.');
    DB.beginRestore();
    try{
     await DataStore.withLock(async()=>{
@@ -296,20 +313,18 @@ const AutoSnapshot={
       throw new Error(CORRUPT_MESSAGE);
      }
      const staged=DB.prepareRestore(deep(record.data));
-     Object.assign(staged.meta,backupDeviceMetadata());
+     clearOffsiteConfirmation(staged);
      staged.meta.storageRevision=Math.max(DB.saveRevision,Number(staged.meta.storageRevision)||0)+1;
      if(!await DataStore.localPutAtRevision(staged,expectedRevision))throw new Error('تغيرت البيانات في نافذة أخرى؛ أعد فتح النظام قبل الاستعادة');
      await DB.installRestoredState(staged);
     });
    }finally{DB.finishRestore()}
+   showBackupWarningAfterRestore();
    toast('تمت استعادة النسخة التلقائية. سيتم إعادة تحميل النظام.','ok');
    setTimeout(()=>location.reload(),500);
   }finally{snapshotRestoreInProgress=false}
  },
- async beforePackageRestore(candidate: SnapshotState){
-  await this.take('before-restore');
-  Object.assign(candidate.meta,backupDeviceMetadata());
- },
+
  async recordLocalExport(name: string){
   DB.data.meta.lastLocalExportAt=now();
   DB.data.meta.lastLocalExportName=name||'';

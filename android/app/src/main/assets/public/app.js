@@ -9274,6 +9274,7 @@
       await this.verifyPackage(pkg);
       const d = deep(pkg.data), blobMap = new Map((pkg.blobs || []).map((x2) => [x2.sha256, x2]));
       d.meta = { ...d.meta || {}, schema: APP.schema, version: APP.version, setupComplete: d.meta?.setupComplete !== false, restoredAt: now(), restoredFrom: "backup" };
+      clearOffsiteConfirmation(d);
       if (ServerStore.available === true || ServerStore.remoteRequired?.()) {
         if (!await ServerStore.probe(true) || !ServerStore.authenticated) throw new Error("يجب تسجيل الدخول كمدير لاستعادة النسخة");
         for (const f of pkg.attachments || []) {
@@ -9288,11 +9289,12 @@
           sessionStorage.removeItem(APP.session);
         } catch (_) {
         }
+        showBackupWarningAfterRestore();
         toast("تمت استعادة النسخة بنجاح. سيتم إعادة تسجيل الدخول.", "ok");
         setTimeout(() => location.reload(), 700);
         return r;
       }
-      await AutoSnapshot.beforePackageRestore(d);
+      await AutoOps.take("before-restore");
       DB2.beginRestore();
       try {
         await DB2.saveQueue;
@@ -9315,6 +9317,7 @@
       } finally {
         DB2.finishRestore();
       }
+      showBackupWarningAfterRestore();
       toast("تمت استعادة النسخة على الجهاز", "ok");
       setTimeout(() => location.reload(), 500);
       return { ok: true };
@@ -9344,8 +9347,21 @@
     return { format: "erp-autosnapshot-index", version: 1, entries: [] };
   }
   __name(emptySnapshotIndex, "emptySnapshotIndex");
-  function parseSnapshotIndex(value) {
-    return value?.format === "erp-autosnapshot-index" && value.version === 1 && Array.isArray(value.entries) ? value : emptySnapshotIndex();
+  function parseSnapshotIndex(value, stored = value !== void 0) {
+    if (!stored) return emptySnapshotIndex();
+    const invalidIndex = "فهرس النسخ التلقائية تالف أو غير قابل للقراءة؛ لم يتم حذف أي نسخة.";
+    if (value?.format !== "erp-autosnapshot-index" || value.version !== 1 || !Array.isArray(value.entries)) {
+      throw new Error(invalidIndex);
+    }
+    let previousEpoch = Infinity;
+    for (const entry of value.entries) {
+      const epoch = Date.parse(entry?.takenAt);
+      if (!entry || !Number.isFinite(epoch) || epoch >= previousEpoch || entry.key !== "autosnapshot:" + epoch || !["startup", "scheduled", "manual", "before-restore"].includes(entry.reason) || typeof entry.checksum !== "string" || !entry.checksum || !Number.isSafeInteger(entry.bytes) || entry.bytes < 0 || typeof entry.appVersion !== "string") {
+        throw new Error(invalidIndex);
+      }
+      previousEpoch = epoch;
+    }
+    return value;
   }
   __name(parseSnapshotIndex, "parseSnapshotIndex");
   function snapshotRequest(request) {
@@ -9363,7 +9379,7 @@
       let failure;
       keys.onsuccess = () => {
         try {
-          index = change(parseSnapshotIndex(request.result), store, keys.result);
+          index = change(parseSnapshotIndex(request.result, keys.result.includes(SNAPSHOT_INDEX_KEY)), store, keys.result);
         } catch (error) {
           failure = error;
           tx.abort();
@@ -9382,18 +9398,19 @@
     return user?.role === "admin" || user?.permissions?.all;
   }
   __name(isSnapshotAdmin, "isSnapshotAdmin");
-  function backupDeviceMetadata() {
-    const meta = DB2.data.meta;
-    return {
-      lastOffsiteBackupAt: meta.lastOffsiteBackupAt,
-      lastOffsiteBackupName: meta.lastOffsiteBackupName,
-      lastLocalExportAt: meta.lastLocalExportAt,
-      lastLocalExportName: meta.lastLocalExportName,
-      lastSnapshotAt: meta.lastSnapshotAt,
-      lastSnapshotReason: meta.lastSnapshotReason
-    };
+  function clearOffsiteConfirmation(state) {
+    delete state.meta.lastOffsiteBackupAt;
+    delete state.meta.lastOffsiteBackupName;
   }
-  __name(backupDeviceMetadata, "backupDeviceMetadata");
+  __name(clearOffsiteConfirmation, "clearOffsiteConfirmation");
+  function showBackupWarningAfterRestore() {
+    try {
+      sessionStorage.removeItem(WARNING_DISMISSED_KEY);
+    } catch {
+    }
+    AutoSnapshot.refreshDisplay();
+  }
+  __name(showBackupWarningAfterRestore, "showBackupWarningAfterRestore");
   var AutoSnapshot = {
     onChange: /* @__PURE__ */ __name(() => {
     }, "onChange"),
@@ -9411,7 +9428,7 @@
         count: snapshotIndex.entries.filter((entry) => !entry.corrupt).length,
         keep: AUTOSNAPSHOT_KEEP,
         corrupt: snapshotIndex.entries.some((entry) => entry.corrupt),
-        quota: snapshotIndex.blockedReason === "quota" || snapshotBlockedUntil > Date.now(),
+        quota: Math.max(snapshotBlockedUntil, snapshotIndex.blockedUntil || 0) > Date.now(),
         staleDays: days * DAY_MS >= AUTOSNAPSHOT_STALE_MS ? days : 0,
         localExportAt: meta?.lastLocalExportAt,
         offsiteBackupAt: meta?.lastOffsiteBackupAt
@@ -9513,7 +9530,7 @@
     },
     async restoreLatest() {
       if (!isSnapshotAdmin()) throw new Error("هذه العملية متاحة لمدير النظام فقط");
-      if (snapshotRestoreInProgress || DB2.restoring) return;
+      if (snapshotRestoreInProgress || DB2.restoring) throw new Error("الاستعادة جارية بالفعل؛ انتظر اكتمالها.");
       snapshotRestoreInProgress = true;
       try {
         const [latest] = await this.list();
@@ -9525,7 +9542,7 @@
         await DB2.saveQueue;
         const expectedRevision = DB2.durableRevision;
         if (!await this.take("before-restore")) throw new Error(this.status().quota ? QUOTA_MESSAGE : "تعذر حفظ نسخة من الوضع الحالي قبل الاستعادة.");
-        if (DB2.restoring) return;
+        if (DB2.restoring) throw new Error("الاستعادة جارية بالفعل؛ انتظر اكتمالها.");
         DB2.beginRestore();
         try {
           await DataStore.withLock(async () => {
@@ -9550,7 +9567,7 @@
               throw new Error(CORRUPT_MESSAGE);
             }
             const staged = DB2.prepareRestore(deep(record.data));
-            Object.assign(staged.meta, backupDeviceMetadata());
+            clearOffsiteConfirmation(staged);
             staged.meta.storageRevision = Math.max(DB2.saveRevision, Number(staged.meta.storageRevision) || 0) + 1;
             if (!await DataStore.localPutAtRevision(staged, expectedRevision)) throw new Error("تغيرت البيانات في نافذة أخرى؛ أعد فتح النظام قبل الاستعادة");
             await DB2.installRestoredState(staged);
@@ -9558,15 +9575,12 @@
         } finally {
           DB2.finishRestore();
         }
+        showBackupWarningAfterRestore();
         toast("تمت استعادة النسخة التلقائية. سيتم إعادة تحميل النظام.", "ok");
         setTimeout(() => location.reload(), 500);
       } finally {
         snapshotRestoreInProgress = false;
       }
-    },
-    async beforePackageRestore(candidate) {
-      await this.take("before-restore");
-      Object.assign(candidate.meta, backupDeviceMetadata());
     },
     async recordLocalExport(name) {
       DB2.data.meta.lastLocalExportAt = now();
@@ -26899,9 +26913,10 @@
     },
     page() {
       const offline = APP.offlineEdition === true;
-      if (!offline) setTimeout(() => CommercialPages.loadBackups?.(), 0);
+      if (offline) AutoOps.renderWarningBar();
+      else setTimeout(() => CommercialPages.loadBackups?.(), 0);
       const serverCard = offline ? "" : `<div class="card mt-16"><div class="card-head"><div><h3>النسخ الخادمية</h3><p class="muted">يحتفظ النظام تلقائيًا بآخر 3 نسخ غير مثبتة فقط. المثبتة لا تُحذف تلقائيًا.</p></div><div class="quick-actions"><button class="btn primary" data-commercial-action="createSnapshot">إنشاء نسخة خادمية الآن</button><button class="btn ghost" data-commercial-action="cleanupSnapshots">تنظيف القديمة</button></div></div><div id="serverSnapshots"><div class="loading-state">جاري تحميل النسخ...</div></div></div>`;
-      return Pages2.head("النسخ الاحتياطي والاستعادة", "نسخة واحدة كاملة من بياناتك ومرفقاتك، قابلة للحفظ على الجهاز أو المشاركة ثم الاستعادة في أي وقت.") + `<div class="grid two"><div class="card"><h3>تنزيل نسخة على الجهاز</h3><p class="muted">ينشئ ملف <b>.erpbackup</b> حقيقيًا ويحفظه في Downloads على الموبايل أو في مجلد التنزيلات على الكمبيوتر. الملف نفسه قابل للاستعادة لاحقًا.</p><button class="btn success mt-12" data-commercial-action="externalBackup" data-commercial-mode="download">تنزيل نسخة على الجهاز</button></div><div class="card"><h3>مشاركة النسخة</h3><p class="muted">ينشئ نفس ملف النسخة الاحتياطية ثم يفتح قائمة المشاركة لاختيار واتساب أو Google Drive أو البريد أو أي تطبيق آخر.</p><button class="btn soft mt-12" data-commercial-action="externalBackup" data-commercial-mode="share">مشاركة النسخة</button></div></div><div class="card mt-16"><div class="card-head"><div><h3>استعادة نسخة محفوظة</h3><p class="muted">اختر ملف <b>.erpbackup</b> سبق حفظه أو استلامه. يتم فحص البصمة والمرفقات وهوية الشركة قبل استعادة أي بيانات.</p></div><div><input id="backupRestoreFile" type="file" accept=".erpbackup,application/json" hidden data-restore-file="1"> <button class="btn primary" data-trigger-file="backupRestoreFile">استعادة نسخة احتياطية</button></div></div>${offline ? this.snapshotCard() : ""}<div class="mini-row mt-12"><span>آخر نسخة محفوظة على هذا الجهاز</span><b>${this.statusText("backup")}</b></div></div>${serverCard}`;
+      return Pages2.head("النسخ الاحتياطي والاستعادة", "نسخة واحدة كاملة من بياناتك ومرفقاتك، قابلة للحفظ على الجهاز أو المشاركة ثم الاستعادة في أي وقت.") + `<div class="grid two"><div class="card"><h3>تنزيل نسخة على الجهاز</h3><p class="muted">ينشئ ملف <b>.erpbackup</b> حقيقيًا ويحفظه في Downloads على الموبايل أو في مجلد التنزيلات على الكمبيوتر. الملف نفسه قابل للاستعادة لاحقًا.</p><button class="btn success mt-12" data-commercial-action="externalBackup" data-commercial-mode="download">تنزيل نسخة على الجهاز</button></div><div class="card"><h3>مشاركة النسخة</h3><p class="muted">ينشئ نفس ملف النسخة الاحتياطية ثم يفتح قائمة المشاركة لاختيار واتساب أو Google Drive أو البريد أو أي تطبيق آخر.</p><button class="btn soft mt-12" data-commercial-action="externalBackup" data-commercial-mode="share">مشاركة النسخة</button></div></div>${offline ? this.snapshotCard() : ""}<div class="card mt-16"><div class="card-head"><div><h3>استعادة نسخة محفوظة</h3><p class="muted">اختر ملف <b>.erpbackup</b> سبق حفظه أو استلامه. يتم فحص البصمة والمرفقات وهوية الشركة قبل استعادة أي بيانات.</p></div><div><input id="backupRestoreFile" type="file" accept=".erpbackup,application/json" hidden data-restore-file="1"> <button class="btn primary" data-trigger-file="backupRestoreFile">استعادة نسخة احتياطية</button></div></div><div class="mini-row mt-12"><span>آخر نسخة محفوظة على هذا الجهاز</span><b>${this.statusText("backup")}</b></div></div>${serverCard}`;
     }
   };
   var ArchiveCenter = {

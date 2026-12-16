@@ -164,7 +164,25 @@ DB.restoring=true;
 assert.equal(await AutoOps.take('manual'),false);
 DB.restoring=false;
 
+// The index can change between the initial read and the write transaction.
+const goodIndex=structuredClone(records.get(indexKey));
+const checksum=Backup.checksum;
+Backup.checksum=async function(text){
+ const hash=await checksum.call(this,text);
+ records.set(indexKey,{...goodIndex,entries:[null]});
+ return hash;
+};
+assert.equal(await AutoOps.take('manual'),false);
+Backup.checksum=checksum;
+assert.deepEqual([...records.keys()],keysBefore);
+assert.deepEqual(records.get(indexKey).entries,[null]);
+records.set(indexKey,goodIndex);
+
+await CommercialActions.confirmOffsiteBackup();
+assert.equal(await AutoOps.take('manual'),true);
 const pinned=entries()[0];
+assert.ok(records.get(pinned.key).data.meta.lastOffsiteBackupAt);
+sessionStorage.setItem('erp_backup_warning_dismissed','1');
 DB.data.company.name='الحالة الحالية قبل الاستعادة';
 assert.equal((await DB.save(false)).durable,true);
 const beforeRevision=DB.durableRevision;
@@ -174,7 +192,14 @@ DataStore.localPutAtRevision=function(state,expected){
  revisionArgument=expected;
  return putAtRevision.call(this,state,expected);
 };
-await AutoOps.restoreLatest();
+const restoring=AutoOps.restoreLatest();
+await CommercialActions.restoreLatestSnapshot();
+assert.match(el('toast').textContent,/الاستعادة جارية بالفعل/);
+await restoring;
+assert.equal(records.get('main').meta.lastOffsiteBackupAt,undefined);
+assert.equal(DB.data.meta.lastOffsiteBackupName,undefined);
+assert.equal(hidden,false);
+assert.match(banner.innerHTML,/لم تؤكد بعد/);
 assert.equal(DB.data.company.name,'تعديل محفوظ');
 assert.equal(records.get(entries()[0].key).data.company.name,'الحالة الحالية قبل الاستعادة');
 assert.equal(entries()[0].reason,'before-restore');
@@ -218,13 +243,10 @@ assert.equal(hidden,false);
 assert.match(banner.innerHTML,/قبل 8 يومًا/);
 Date.now=clock;
 
-// A full package restore preserves local confirmations and takes its safety copy
-// before the existing journal starts writing.
-const confirmedAt=DB.data.meta.lastOffsiteBackupAt;
+// A full package may contain a confirmation, but restore must clear it.
 const fullBackup=await Backup.build();
-delete fullBackup.data.meta.lastOffsiteBackupAt;
-delete fullBackup.data.meta.lastOffsiteBackupName;
-fullBackup.checksum=await Backup.checksum(JSON.stringify({data:fullBackup.data,attachments:fullBackup.attachments,blobs:fullBackup.blobs}));
+assert.ok(fullBackup.data.meta.lastOffsiteBackupAt);
+sessionStorage.setItem('erp_backup_warning_dismissed','1');
 const beginRestore=DB.beginRestore;
 let fullRestoreStarted=false;
 DB.beginRestore=function(){
@@ -236,7 +258,9 @@ DB.beginRestore=function(){
 await Backup.restorePackage(fullBackup);
 DB.beginRestore=beginRestore;
 assert.ok(fullRestoreStarted);
-assert.equal(DB.data.meta.lastOffsiteBackupAt,confirmedAt);
+assert.equal(DB.data.meta.lastOffsiteBackupAt,undefined);
+assert.equal(records.get('main').meta.lastOffsiteBackupAt,undefined);
+assert.equal(hidden,false);
 
 const oldKey=entries().at(-1).key;
 failKey=indexKey;
@@ -271,4 +295,13 @@ assert.match(banner.innerHTML,/مساحة التخزين لا تكفي/);
 assert.equal(await AutoOps.take('manual'),false);
 assert.equal(quotaAttempts,2);
 assert.equal((await DB.save(false)).durable,true,'Quota backoff does not affect state saves');
+const blockedUntil=records.get(indexKey).blockedUntil;
+Date.now=()=>blockedUntil;
+assert.equal(AutoOps.snapshotStatus().quota,false);
+const page=Pages['backup-center']();
+assert.match(page,/لا تؤكد قبل[\s\S]*?<\/small><\/p><\/div><div class="card mt-16"><div class="card-head"><div><h3>استعادة نسخة محفوظة/);
+assert.match(banner.innerHTML,/لم تؤكد بعد/);
+fakeDatabase.transaction=transaction;
+assert.equal(await AutoOps.take('manual'),true);
+Date.now=clock;
 console.log('PASS autosnapshot smoke: envelope, scheduling, rotation, atomic failure, pinned restore, corrupt refusal, offsite acknowledgement, quota and unavailable IndexedDB');
