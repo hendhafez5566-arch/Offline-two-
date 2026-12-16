@@ -1,7 +1,7 @@
 {
   "name": "erp-professional-suite-commercial",
   "private": true,
-  "version": "32.5.83",
+  "version": "32.5.84",
   "description": "Elhafez Tourism Offline v32.5.83 — financial and tourism reports",
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/bundle-app.mjs && node scripts/copy-static.mjs && tsc -p server/tsconfig.json",
@@ -88,7 +88,7 @@
   },
   "erpRelease": {
     "channel": "offline-copy",
-    "notes": "v32.5.83: expanded reporting and print registers with offline licensing.",
+    "notes": "v32.5.84: نسخ تلقائية محلية دورية مع الاحتفاظ بآخر ثلاث نسخ وتأكيد الحفظ خارج الجهاز.",
     "migrationRequired": false
   },
   "dependencies": {

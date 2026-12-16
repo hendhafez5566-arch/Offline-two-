@@ -38,6 +38,11 @@
       "exit": 0
     },
     {
+      "file": "scripts/autosnapshot-smoke.mjs",
+      "status": "PASS",
+      "exit": 0
+    },
+    {
       "file": "scripts/brand-asset-smoke.mjs",
       "status": "KNOWN BASELINE FAILURE",
       "exit": 9,

@@ -6,7 +6,7 @@ import { Currency } from '../accounting/currency-periods';
 import { Accounting } from '../accounting/engine';
 import { Invoices } from '../accounting/invoices';
 import { UmrahCore_Cost } from '../core/umrah/data';
-import { Backup } from '../documents/attachments-backup';
+import { AutoOps, Backup } from '../documents/attachments-backup';
 import { Auth, License } from '../security/auth';
 import { Insights } from '../finance/insights';
 import { Print } from '../reports/printing';
@@ -129,8 +129,36 @@ Object.assign(CommercialPages,{
 Object.assign(Pages,{'market-readiness':CommercialPages.marketReadiness,'quick-guide':CommercialPages.quickGuide});
 
 const BackupCenter={
+ snapshotRows(){
+  const {latest,count,keep,quota,staleDays,corrupt,localExportAt,offsiteBackupAt}=AutoOps.snapshotStatus();
+  const reasons={startup:'بداية التشغيل',scheduled:'تلقائي بعد الحفظ',manual:'إنشاء يدوي','before-restore':'قبل الاستعادة'};
+  const timestamp=latest?`${formatDateTime(latest.takenAt)} · ${reasons[latest.reason]}`:'لم تعمل بعد';
+  const status=quota?'متوقفة: مساحة التخزين لا تكفي':staleDays?`لم تعمل منذ ${staleDays} يوم`:'تعمل';
+  const rows=[
+   ['آخر نسخة تلقائية',timestamp],
+   ['عدد النسخ المحفوظة',`${count} من ${keep}`],
+   ['حجم آخر نسخة',latest?CommercialActions.bytes(latest.bytes):'—'],
+   ['الحالة',status+(corrupt?' · نسخة تالفة':'')],
+   ['آخر ملف نسخة على هذا الجهاز',localExportAt?formatDateTime(localExportAt):'لا يوجد'],
+   ['آخر تأكيد خارج التليفون',offsiteBackupAt?formatDateTime(offsiteBackupAt):'لم يتم التأكيد بعد']
+  ];
+  return rows.map(([label,value])=>`<div class="mini-row"><span>${esc(label)}</span><b>${esc(value)}</b></div>`).join('');
+ },
+ snapshotCard(){
+  AutoOps.snapshotCardChanged(()=>{
+   const rows=document.getElementById('automaticBackupRows');
+   if(rows)rows.innerHTML=this.snapshotRows();
+  });
+  return `<div class="card mt-16"><h3>النسخ التلقائي على الجهاز</h3>
+   <p class="form-intro">يحفظ النظام نسخة تلقائية من بياناتك داخل الجهاز كل 6 ساعات عند وجود تغييرات، ويحتفظ بآخر 3 نسخ. تحميك من التلف أو الحذف بالخطأ، ولا تحميك من فقدان الجهاز.</p>
+   <div id="automaticBackupRows">${this.snapshotRows()}</div>
+   <button class="btn success mt-12" data-commercial-action="autoSnapshotNow">إنشاء نسخة الآن</button>
+   <button class="btn soft mt-12" data-commercial-action="restoreLatestSnapshot">استعادة أحدث نسخة</button>
+   <button class="btn ghost mt-12" data-commercial-action="confirmOffsiteBackup">أكدت إن النسخة محفوظة خارج التليفون</button>
+   <p><small class="muted">لا تؤكد قبل ما تتأكد إن الملف موجود فعلًا على جهاز تاني أو على Drive.</small></p></div>`;
+ },
  statusText(kind){const x=Backup.status()?.[kind];return x?.at?`${formatDateTime(x.at)} • ${esc(x.name||'')}`:'لم يتم على هذا الجهاز بعد'},
- page(){const offline=APP.offlineEdition===true;if(!offline)setTimeout(()=>CommercialPages.loadBackups?.(),0);const serverCard=offline?'':`<div class="card mt-16"><div class="card-head"><div><h3>النسخ الخادمية</h3><p class="muted">يحتفظ النظام تلقائيًا بآخر 3 نسخ غير مثبتة فقط. المثبتة لا تُحذف تلقائيًا.</p></div><div class="quick-actions"><button class="btn primary" data-commercial-action="createSnapshot">إنشاء نسخة خادمية الآن</button><button class="btn ghost" data-commercial-action="cleanupSnapshots">تنظيف القديمة</button></div></div><div id="serverSnapshots"><div class="loading-state">جاري تحميل النسخ...</div></div></div>`;return Pages.head('النسخ الاحتياطي والاستعادة','نسخة واحدة كاملة من بياناتك ومرفقاتك، قابلة للحفظ على الجهاز أو المشاركة ثم الاستعادة في أي وقت.')+`<div class="grid two"><div class="card"><h3>تنزيل نسخة على الجهاز</h3><p class="muted">ينشئ ملف <b>.erpbackup</b> حقيقيًا ويحفظه في Downloads على الموبايل أو في مجلد التنزيلات على الكمبيوتر. الملف نفسه قابل للاستعادة لاحقًا.</p><button class="btn success mt-12" data-commercial-action="externalBackup" data-commercial-mode="download">تنزيل نسخة على الجهاز</button></div><div class="card"><h3>مشاركة النسخة</h3><p class="muted">ينشئ نفس ملف النسخة الاحتياطية ثم يفتح قائمة المشاركة لاختيار واتساب أو Google Drive أو البريد أو أي تطبيق آخر.</p><button class="btn soft mt-12" data-commercial-action="externalBackup" data-commercial-mode="share">مشاركة النسخة</button></div></div><div class="card mt-16"><div class="card-head"><div><h3>استعادة نسخة محفوظة</h3><p class="muted">اختر ملف <b>.erpbackup</b> سبق حفظه أو استلامه. يتم فحص البصمة والمرفقات وهوية الشركة قبل استعادة أي بيانات.</p></div><div><input id="backupRestoreFile" type="file" accept=".erpbackup,application/json" hidden data-restore-file="1"> <button class="btn primary" data-trigger-file="backupRestoreFile">استعادة نسخة احتياطية</button></div></div><div class="mini-row mt-12"><span>آخر نسخة محفوظة على هذا الجهاز</span><b>${this.statusText('backup')}</b></div></div>${serverCard}`}
+ page(){const offline=APP.offlineEdition===true;if(!offline)setTimeout(()=>CommercialPages.loadBackups?.(),0);const serverCard=offline?'':`<div class="card mt-16"><div class="card-head"><div><h3>النسخ الخادمية</h3><p class="muted">يحتفظ النظام تلقائيًا بآخر 3 نسخ غير مثبتة فقط. المثبتة لا تُحذف تلقائيًا.</p></div><div class="quick-actions"><button class="btn primary" data-commercial-action="createSnapshot">إنشاء نسخة خادمية الآن</button><button class="btn ghost" data-commercial-action="cleanupSnapshots">تنظيف القديمة</button></div></div><div id="serverSnapshots"><div class="loading-state">جاري تحميل النسخ...</div></div></div>`;return Pages.head('النسخ الاحتياطي والاستعادة','نسخة واحدة كاملة من بياناتك ومرفقاتك، قابلة للحفظ على الجهاز أو المشاركة ثم الاستعادة في أي وقت.')+`<div class="grid two"><div class="card"><h3>تنزيل نسخة على الجهاز</h3><p class="muted">ينشئ ملف <b>.erpbackup</b> حقيقيًا ويحفظه في Downloads على الموبايل أو في مجلد التنزيلات على الكمبيوتر. الملف نفسه قابل للاستعادة لاحقًا.</p><button class="btn success mt-12" data-commercial-action="externalBackup" data-commercial-mode="download">تنزيل نسخة على الجهاز</button></div><div class="card"><h3>مشاركة النسخة</h3><p class="muted">ينشئ نفس ملف النسخة الاحتياطية ثم يفتح قائمة المشاركة لاختيار واتساب أو Google Drive أو البريد أو أي تطبيق آخر.</p><button class="btn soft mt-12" data-commercial-action="externalBackup" data-commercial-mode="share">مشاركة النسخة</button></div></div><div class="card mt-16"><div class="card-head"><div><h3>استعادة نسخة محفوظة</h3><p class="muted">اختر ملف <b>.erpbackup</b> سبق حفظه أو استلامه. يتم فحص البصمة والمرفقات وهوية الشركة قبل استعادة أي بيانات.</p></div><div><input id="backupRestoreFile" type="file" accept=".erpbackup,application/json" hidden data-restore-file="1"> <button class="btn primary" data-trigger-file="backupRestoreFile">استعادة نسخة احتياطية</button></div></div>${offline?this.snapshotCard():''}<div class="mini-row mt-12"><span>آخر نسخة محفوظة على هذا الجهاز</span><b>${this.statusText('backup')}</b></div></div>${serverCard}`}
 };
 const ArchiveCenter={
  preview:null,
