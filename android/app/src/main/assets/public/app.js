@@ -31193,7 +31193,7 @@
       const h = new Headers(input instanceof Request ? input.headers : void 0);
       if (init?.headers) new Headers(init.headers).forEach((v, k) => h.set(k, v));
       h.set("X-ERP-Mobile", "android");
-      h.set("X-ERP-Mobile-Version", "32.5.83");
+      h.set("X-ERP-Mobile-Version", "32.5.84");
       return h;
     }, "mergeHeaders");
     if (!offlineEdition) BrowserPlatform.replaceFetch((async (input, init = {}) => {
@@ -31682,7 +31682,7 @@
       releaseCheckBusy = true;
       lastReleaseCheck = now2;
       try {
-        const response = await nativeFetch(`${API_BASE}/api/health?_=${now2}`, { cache: "no-store", headers: { "Cache-Control": "no-cache", "X-ERP-Mobile": "android", "X-ERP-Mobile-Version": "32.5.83" } });
+        const response = await nativeFetch(`${API_BASE}/api/health?_=${now2}`, { cache: "no-store", headers: { "Cache-Control": "no-cache", "X-ERP-Mobile": "android", "X-ERP-Mobile-Version": "32.5.84" } });
         if (!response.ok) return false;
         const payload = await response.json();
         const remote = String(payload?.version || "").match(/\d+\.\d+\.\d+/)?.[0] || "";
