@@ -130,10 +130,10 @@ Object.assign(Pages,{'market-readiness':CommercialPages.marketReadiness,'quick-g
 
 const BackupCenter={
  snapshotRows(){
-  const {latest,count,keep,quota,staleDays,corrupt,localExportAt,offsiteBackupAt}=AutoOps.snapshotStatus();
+  const {latest,count,keep,quota,staleDays,corrupt,indexDamaged,localExportAt,offsiteBackupAt}=AutoOps.snapshotStatus();
   const reasons={startup:'بداية التشغيل',scheduled:'تلقائي بعد الحفظ',manual:'إنشاء يدوي','before-restore':'قبل الاستعادة'};
   const timestamp=latest?`${formatDateTime(latest.takenAt)} · ${reasons[latest.reason]}`:'لم تعمل بعد';
-  const status=quota?'متوقفة: مساحة التخزين لا تكفي':staleDays?`لم تعمل منذ ${staleDays} يوم`:'تعمل';
+  const status=indexDamaged?'متوقفة — الفهرس تالف':quota?'متوقفة: مساحة التخزين لا تكفي':staleDays?`لم تعمل منذ ${staleDays} يوم`:'تعمل';
   const rows=[
    ['آخر نسخة تلقائية',timestamp],
    ['عدد النسخ المحفوظة',`${count} من ${keep}`],
@@ -149,10 +149,12 @@ const BackupCenter={
    const rows=document.getElementById('automaticBackupRows');
    if(rows)rows.innerHTML=this.snapshotRows();
   });
+  void AutoOps.refreshSnapshotStatus();
   return `<div class="card mt-16"><h3>النسخ التلقائي على الجهاز</h3>
    <p class="form-intro">يحفظ النظام نسخة تلقائية من بياناتك داخل الجهاز كل 6 ساعات عند وجود تغييرات، ويحتفظ بآخر 3 نسخ. تحميك من التلف أو الحذف بالخطأ، ولا تحميك من فقدان الجهاز.</p>
    <div id="automaticBackupRows">${this.snapshotRows()}</div>
    <button class="btn success mt-12" data-commercial-action="autoSnapshotNow">إنشاء نسخة الآن</button>
+   <button class="btn soft mt-12" data-commercial-action="repairSnapshotIndex">إصلاح النسخ التلقائي</button>
    <button class="btn soft mt-12" data-commercial-action="restoreLatestSnapshot">استعادة أحدث نسخة</button>
    <button class="btn ghost mt-12" data-commercial-action="confirmOffsiteBackup">أكدت إن النسخة محفوظة خارج التليفون</button>
    <p><small class="muted">لا تؤكد قبل ما تتأكد إن الملف موجود فعلًا على جهاز تاني أو على Drive.</small></p></div>`;

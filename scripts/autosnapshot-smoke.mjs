@@ -246,6 +246,11 @@ Date.now=clock;
 // A full package may contain a confirmation, but restore must clear it.
 const fullBackup=await Backup.build();
 assert.ok(fullBackup.data.meta.lastOffsiteBackupAt);
+const currentExportAt='2026-01-01T00:00:00.000Z';
+assert.notEqual(fullBackup.data.meta.lastLocalExportAt,currentExportAt);
+DB.data.meta.lastLocalExportAt=currentExportAt;
+DB.data.meta.lastLocalExportName='current-device.erpbackup';
+assert.equal((await DB.save(false)).durable,true);
 sessionStorage.setItem('erp_backup_warning_dismissed','1');
 const beginRestore=DB.beginRestore;
 let fullRestoreStarted=false;
@@ -258,6 +263,8 @@ DB.beginRestore=function(){
 await Backup.restorePackage(fullBackup);
 DB.beginRestore=beginRestore;
 assert.ok(fullRestoreStarted);
+assert.equal(records.get('main').meta.lastLocalExportAt,currentExportAt);
+assert.equal(records.get('main').meta.lastLocalExportName,'current-device.erpbackup');
 assert.equal(DB.data.meta.lastOffsiteBackupAt,undefined);
 assert.equal(records.get('main').meta.lastOffsiteBackupAt,undefined);
 assert.equal(hidden,false);
@@ -304,4 +311,46 @@ assert.match(banner.innerHTML,/لم تؤكد بعد/);
 fakeDatabase.transaction=transaction;
 assert.equal(await AutoOps.take('manual'),true);
 Date.now=clock;
-console.log('PASS autosnapshot smoke: envelope, scheduling, rotation, atomic failure, pinned restore, corrupt refusal, offsite acknowledgement, quota and unavailable IndexedDB');
+// Repair the index while leaving both source records and current data intact.
+for(const key of records.keys()){
+ if(key.startsWith('autosnapshot:'))records.delete(key);
+}
+for(const name of ['الحساب الأول','الحساب الثاني']){
+ DB.data.company.name=name;
+ assert.equal((await DB.save(false)).durable,true);
+ assert.equal(await AutoOps.take('manual'),true);
+}
+const originalEntries=structuredClone(entries());
+const originalSnapshots=new Map(originalEntries.map(({key})=>[key,structuredClone(records.get(key))]));
+const liveBeforeRepair=structuredClone(DB.data);
+const committedBeforeRepair=structuredClone(records.get('main'));
+records.delete(indexKey);
+await AutoOps.refreshSnapshotStatus();
+assert.equal(AutoOps.snapshotStatus().indexDamaged,true);
+assert.match(Pages['backup-center'](),/متوقفة — الفهرس تالف/);
+assert.match(banner.innerHTML,/الفهرس تالف/);
+assert.equal(await AutoOps.take('manual'),false);
+assert.equal(records.has(indexKey),false);
+records.set(indexKey,{format:'broken-index'});
+await AutoOps.refreshSnapshotStatus();
+assert.equal(AutoOps.snapshotStatus().indexDamaged,true);
+await CommercialActions.repairSnapshotIndex();
+assert.match(el('toast').textContent,/تم إصلاح فهرس النسخ التلقائي/);
+assert.deepEqual(entries(),originalEntries);
+assert.equal(AutoOps.snapshotStatus().indexDamaged,false);
+assert.deepEqual(DB.data,liveBeforeRepair);
+assert.deepEqual(records.get('main'),committedBeforeRepair);
+for(const [key, original] of originalSnapshots){
+ assert.deepEqual(records.get(key),original);
+ assert.equal(await Backup.checksum(JSON.stringify(original.data)),original.checksum);
+}
+for(let attempt=0;attempt<3;attempt++)assert.equal(await AutoOps.take('manual'),true);
+for(const [key, original] of originalSnapshots)assert.deepEqual(records.get(key),original);
+records.set(indexKey,{format:'broken-index'});
+for(const [key,value] of records){
+ if(key.startsWith('autosnapshot:') && key!==indexKey)value.checksum='bad-checksum';
+}
+const beforeFailedRepair=structuredClone(records);
+await assert.rejects(AutoOps.repairSnapshotIndex(),/فشل إصلاح النسخ التلقائي/);
+assert.deepEqual(records,beforeFailedRepair);
+console.log('PASS autosnapshot smoke: scheduling, rotation, atomic failure, restore, index repair, export metadata and quota');

@@ -9275,6 +9275,7 @@
       const d = deep(pkg.data), blobMap = new Map((pkg.blobs || []).map((x2) => [x2.sha256, x2]));
       d.meta = { ...d.meta || {}, schema: APP.schema, version: APP.version, setupComplete: d.meta?.setupComplete !== false, restoredAt: now(), restoredFrom: "backup" };
       clearOffsiteConfirmation(d);
+      preserveLocalExport(d);
       if (ServerStore.available === true || ServerStore.remoteRequired?.()) {
         if (!await ServerStore.probe(true) || !ServerStore.authenticated) throw new Error("يجب تسجيل الدخول كمدير لاستعادة النسخة");
         for (const f of pkg.attachments || []) {
@@ -9343,27 +9344,39 @@
   var scheduledSnapshot;
   var snapshotIndex = emptySnapshotIndex();
   var snapshotBlockedUntil = 0;
+  var snapshotIndexDamaged = false;
+  var INDEX_ERROR = "فهرس النسخ التلقائية تالف أو غير قابل للقراءة؛ لم يتم حذف أي نسخة.";
+  var REPAIR_ERROR = "فشل إصلاح النسخ التلقائي؛ لم يتم تعديل الفهرس أو النسخ.";
+  function snapshotKeys(keys) {
+    return keys.filter((key) => typeof key === "string" && key.startsWith("autosnapshot:") && key !== SNAPSHOT_INDEX_KEY);
+  }
+  __name(snapshotKeys, "snapshotKeys");
   function emptySnapshotIndex() {
     return { format: "erp-autosnapshot-index", version: 1, entries: [] };
   }
   __name(emptySnapshotIndex, "emptySnapshotIndex");
   function parseSnapshotIndex(value, stored = value !== void 0) {
     if (!stored) return emptySnapshotIndex();
-    const invalidIndex = "فهرس النسخ التلقائية تالف أو غير قابل للقراءة؛ لم يتم حذف أي نسخة.";
-    if (value?.format !== "erp-autosnapshot-index" || value.version !== 1 || !Array.isArray(value.entries)) {
-      throw new Error(invalidIndex);
+    if (value?.format !== "erp-autosnapshot-index" || value.version !== 1 || !Array.isArray(value.entries) || value.protectedKeys !== void 0 && (!Array.isArray(value.protectedKeys) || value.protectedKeys.some((key) => typeof key !== "string"))) {
+      throw new Error(INDEX_ERROR);
     }
     let previousEpoch = Infinity;
     for (const entry of value.entries) {
       const epoch = Date.parse(entry?.takenAt);
       if (!entry || !Number.isFinite(epoch) || epoch >= previousEpoch || entry.key !== "autosnapshot:" + epoch || !["startup", "scheduled", "manual", "before-restore"].includes(entry.reason) || typeof entry.checksum !== "string" || !entry.checksum || !Number.isSafeInteger(entry.bytes) || entry.bytes < 0 || typeof entry.appVersion !== "string") {
-        throw new Error(invalidIndex);
+        throw new Error(INDEX_ERROR);
       }
       previousEpoch = epoch;
     }
     return value;
   }
   __name(parseSnapshotIndex, "parseSnapshotIndex");
+  function readSnapshotIndex(value, keys) {
+    const stored = keys.includes(SNAPSHOT_INDEX_KEY);
+    if (!stored && snapshotKeys(keys).length) throw new Error(INDEX_ERROR);
+    return parseSnapshotIndex(value, stored);
+  }
+  __name(readSnapshotIndex, "readSnapshotIndex");
   function snapshotRequest(request) {
     return new Promise((resolve, reject) => {
       request.onsuccess = () => resolve(request.result);
@@ -9371,7 +9384,7 @@
     });
   }
   __name(snapshotRequest, "snapshotRequest");
-  function changeSnapshotIndex(db, change) {
+  function changeSnapshotIndex(db, change, decode = readSnapshotIndex) {
     return new Promise((resolve, reject) => {
       const tx = db.transaction("state", "readwrite"), store = tx.objectStore("state");
       const request = store.get(SNAPSHOT_INDEX_KEY), keys = store.getAllKeys();
@@ -9379,7 +9392,7 @@
       let failure;
       keys.onsuccess = () => {
         try {
-          index = change(parseSnapshotIndex(request.result, keys.result.includes(SNAPSHOT_INDEX_KEY)), store, keys.result);
+          index = change(decode(request.result, keys.result), store, keys.result);
         } catch (error) {
           failure = error;
           tx.abort();
@@ -9403,6 +9416,14 @@
     delete state.meta.lastOffsiteBackupName;
   }
   __name(clearOffsiteConfirmation, "clearOffsiteConfirmation");
+  function preserveLocalExport(state) {
+    const localMeta = DB2.data?.meta;
+    for (const key of ["lastLocalExportAt", "lastLocalExportName"]) {
+      if (localMeta?.[key] === void 0) delete state.meta[key];
+      else state.meta[key] = localMeta[key];
+    }
+  }
+  __name(preserveLocalExport, "preserveLocalExport");
   function showBackupWarningAfterRestore() {
     try {
       sessionStorage.removeItem(WARNING_DISMISSED_KEY);
@@ -9417,8 +9438,17 @@
     async list() {
       const db = await DataStore.open();
       if (!db) return [];
-      snapshotIndex = parseSnapshotIndex(await snapshotRequest(db.transaction("state").objectStore("state").get(SNAPSHOT_INDEX_KEY)));
-      return snapshotIndex.entries;
+      try {
+        const store = db.transaction("state").objectStore("state");
+        const [index, keys] = await Promise.all([snapshotRequest(store.get(SNAPSHOT_INDEX_KEY)), snapshotRequest(store.getAllKeys())]);
+        snapshotIndex = readSnapshotIndex(index, keys);
+        snapshotIndexDamaged = false;
+        return snapshotIndex.entries;
+      } catch {
+        snapshotIndexDamaged = true;
+        snapshotIndex = emptySnapshotIndex();
+        throw new Error(INDEX_ERROR);
+      }
     },
     status() {
       const latest = snapshotIndex.entries[0], meta = DB2.data?.meta;
@@ -9427,6 +9457,7 @@
         latest,
         count: snapshotIndex.entries.filter((entry) => !entry.corrupt).length,
         keep: AUTOSNAPSHOT_KEEP,
+        indexDamaged: snapshotIndexDamaged,
         corrupt: snapshotIndex.entries.some((entry) => entry.corrupt),
         quota: Math.max(snapshotBlockedUntil, snapshotIndex.blockedUntil || 0) > Date.now(),
         staleDays: days * DAY_MS >= AUTOSNAPSHOT_STALE_MS ? days : 0,
@@ -9454,7 +9485,9 @@
           written = false;
           const newest = index.entries[0];
           if (DB2.restoring || (index.blockedUntil || 0) > Date.now() || !force && newest && (newest.checksum === checksum || Date.now() - Date.parse(newest.takenAt) < AUTOSNAPSHOT_MIN_GAP_MS)) return index;
-          const epoch = Math.max(Date.parse(now()), newest ? Date.parse(newest.takenAt) + 1 : 0);
+          let epoch = Math.max(Date.parse(now()), newest ? Date.parse(newest.takenAt) + 1 : 0);
+          const occupied = new Set(keys);
+          while (occupied.has("autosnapshot:" + epoch)) epoch++;
           const takenAt = new Date(epoch).toISOString(), key = "autosnapshot:" + epoch;
           const summary = { takenAt, reason, checksum, bytes: new TextEncoder().encode(json).byteLength, appVersion: APP.version };
           const record = {
@@ -9469,9 +9502,10 @@
           const entry = { key, ...summary };
           written = true;
           const next = { ...emptySnapshotIndex(), entries: [entry, ...index.entries].slice(0, AUTOSNAPSHOT_KEEP) };
+          if (index.protectedKeys) next.protectedKeys = index.protectedKeys;
           store.put(record, key);
           store.put(next, SNAPSHOT_INDEX_KEY);
-          const keep = /* @__PURE__ */ new Set([SNAPSHOT_INDEX_KEY, ...next.entries.map((item) => item.key)]);
+          const keep = /* @__PURE__ */ new Set([SNAPSHOT_INDEX_KEY, ...next.entries.map((item) => item.key), ...index.protectedKeys || []]);
           for (const storedKey of keys) {
             if (typeof storedKey === "string" && storedKey.startsWith("autosnapshot:") && !keep.has(storedKey)) store.delete(storedKey);
           }
@@ -9484,8 +9518,9 @@
           if (error?.name !== "QuotaExceededError") throw error;
           await changeSnapshotIndex(db, (index, store) => {
             if (index.entries.length < 2) return index;
-            const oldest = index.entries[index.entries.length - 1];
-            index.entries.pop();
+            const oldest = index.entries.slice(1).reverse().find((entry) => !index.protectedKeys?.includes(entry.key));
+            if (!oldest) return index;
+            index.entries = index.entries.filter((entry) => entry.key !== oldest.key);
             store.delete(oldest.key);
             store.put(index, SNAPSHOT_INDEX_KEY);
             return index;
@@ -9499,6 +9534,10 @@
         DB2.data.meta.lastSnapshotReason = updated.entries[0].reason;
         return true;
       } catch (error) {
+        if (error?.message === INDEX_ERROR) {
+          snapshotIndexDamaged = true;
+          return false;
+        }
         const quota = error?.name === "QuotaExceededError";
         if (quota) snapshotBlockedUntil = Date.now() + AUTOSNAPSHOT_QUOTA_RETRY_MS;
         if (db) {
@@ -9516,6 +9555,52 @@
           }
         }
         return false;
+      } finally {
+        snapshotInProgress = false;
+        this.refreshDisplay();
+      }
+    },
+    async repair() {
+      if (!isSnapshotAdmin()) throw new Error("هذه العملية متاحة لمدير النظام فقط");
+      if (snapshotInProgress || snapshotRestoreInProgress || DB2.restoring) throw new Error("توجد عملية نسخ أو استعادة جارية؛ انتظر اكتمالها.");
+      snapshotInProgress = true;
+      try {
+        const db = await DataStore.open();
+        if (!db) throw new Error(REPAIR_ERROR);
+        const keys = snapshotKeys(await snapshotRequest(db.transaction("state").objectStore("state").getAllKeys()));
+        const candidates = [];
+        for (const key of keys) {
+          const record = await snapshotRequest(db.transaction("state").objectStore("state").get(key));
+          if (record?.format !== "erp-professional-suite-autosnapshot" || record.formatVersion !== 1 || !record.data?.meta || !Array.isArray(record.data.accounts)) continue;
+          const { takenAt, reason, checksum, bytes, appVersion } = record;
+          const entry = { key, takenAt, reason, checksum, bytes, appVersion };
+          try {
+            parseSnapshotIndex({ ...emptySnapshotIndex(), entries: [entry] });
+            const serialized = JSON.stringify(record.data);
+            if (new TextEncoder().encode(serialized).byteLength === bytes && await Backup2.checksum(serialized) === checksum) {
+              candidates.push(entry);
+            }
+          } catch {
+          }
+        }
+        if (!candidates.length) throw new Error(REPAIR_ERROR);
+        candidates.sort((a, b) => Date.parse(b.takenAt) - Date.parse(a.takenAt));
+        const repaired = { ...emptySnapshotIndex(), entries: candidates.slice(0, AUTOSNAPSHOT_KEEP), protectedKeys: keys };
+        const scanned = new Set(keys);
+        snapshotIndex = await changeSnapshotIndex(db, (_, store, storedKeys) => {
+          const current = snapshotKeys(storedKeys);
+          if (DB2.restoring || current.length !== scanned.size || current.some((key) => !scanned.has(key))) throw new Error(REPAIR_ERROR);
+          store.put(repaired, SNAPSHOT_INDEX_KEY);
+          return repaired;
+        }, emptySnapshotIndex);
+        snapshotIndexDamaged = false;
+        snapshotBlockedUntil = 0;
+      } catch {
+        try {
+          await this.list();
+        } catch {
+        }
+        throw new Error(REPAIR_ERROR);
       } finally {
         snapshotInProgress = false;
         this.refreshDisplay();
@@ -9603,10 +9688,11 @@
     renderWarningBar() {
       const bar = document.getElementById("backupWarningBar");
       if (!bar) return;
-      const { quota, localExportAt, offsiteBackupAt } = this.status();
+      const { indexDamaged, quota, localExportAt, offsiteBackupAt } = this.status();
       const days = Math.floor((Date.now() - Date.parse(offsiteBackupAt)) / DAY_MS);
       let message = "";
-      if (quota) message = "النسخ التلقائي على الجهاز متوقف: مساحة التخزين لا تكفي.";
+      if (indexDamaged) message = "النسخ التلقائي على الجهاز متوقف: الفهرس تالف. افتح النسخ الاحتياطي لإصلاحه.";
+      else if (quota) message = "النسخ التلقائي على الجهاز متوقف: مساحة التخزين لا تكفي.";
       else if (!offsiteBackupAt) message = "لم تؤكد بعد أن هناك نسخة احتياطية محفوظة خارج هذا الجهاز. إذا فُقد الجهاز، ستفقد البيانات.";
       else if (days >= OFFSITE_STALE_DAYS) message = `آخر تأكيد لنسخة احتياطية خارج هذا الجهاز كان قبل ${days} يومًا. إذا فُقد الجهاز أو تلف، ستفقد البيانات.`;
       let dismissed = false;
@@ -9614,7 +9700,7 @@
         dismissed = sessionStorage.getItem(WARNING_DISMISSED_KEY) === "1";
       } catch {
       }
-      if (!isSnapshotAdmin() || dismissed || !message) {
+      if (!isSnapshotAdmin() || dismissed && !indexDamaged || !message) {
         bar.classList.add("hidden");
         return;
       }
@@ -9648,6 +9734,16 @@
     },
     restoreLatest() {
       return AutoSnapshot.restoreLatest();
+    },
+    repairSnapshotIndex() {
+      return AutoSnapshot.repair();
+    },
+    async refreshSnapshotStatus() {
+      try {
+        await AutoSnapshot.list();
+      } catch {
+      }
+      AutoSnapshot.refreshDisplay();
     },
     renderWarningBar() {
       AutoSnapshot.renderWarningBar();
@@ -16156,6 +16252,9 @@
             break;
           case "autoSnapshotNow":
             CommercialActions.autoSnapshotNow();
+            break;
+          case "repairSnapshotIndex":
+            CommercialActions.repairSnapshotIndex();
             break;
           case "restoreLatestSnapshot":
             CommercialActions.restoreLatestSnapshot();
@@ -26880,10 +26979,10 @@
   Object.assign(Pages2, { "market-readiness": CommercialPages.marketReadiness, "quick-guide": CommercialPages.quickGuide });
   var BackupCenter = {
     snapshotRows() {
-      const { latest, count, keep, quota, staleDays, corrupt, localExportAt, offsiteBackupAt } = AutoOps.snapshotStatus();
+      const { latest, count, keep, quota, staleDays, corrupt, indexDamaged, localExportAt, offsiteBackupAt } = AutoOps.snapshotStatus();
       const reasons = { startup: "بداية التشغيل", scheduled: "تلقائي بعد الحفظ", manual: "إنشاء يدوي", "before-restore": "قبل الاستعادة" };
       const timestamp = latest ? `${formatDateTime(latest.takenAt)} · ${reasons[latest.reason]}` : "لم تعمل بعد";
-      const status = quota ? "متوقفة: مساحة التخزين لا تكفي" : staleDays ? `لم تعمل منذ ${staleDays} يوم` : "تعمل";
+      const status = indexDamaged ? "متوقفة — الفهرس تالف" : quota ? "متوقفة: مساحة التخزين لا تكفي" : staleDays ? `لم تعمل منذ ${staleDays} يوم` : "تعمل";
       const rows = [
         ["آخر نسخة تلقائية", timestamp],
         ["عدد النسخ المحفوظة", `${count} من ${keep}`],
@@ -26899,10 +26998,12 @@
         const rows = document.getElementById("automaticBackupRows");
         if (rows) rows.innerHTML = this.snapshotRows();
       });
+      void AutoOps.refreshSnapshotStatus();
       return `<div class="card mt-16"><h3>النسخ التلقائي على الجهاز</h3>
    <p class="form-intro">يحفظ النظام نسخة تلقائية من بياناتك داخل الجهاز كل 6 ساعات عند وجود تغييرات، ويحتفظ بآخر 3 نسخ. تحميك من التلف أو الحذف بالخطأ، ولا تحميك من فقدان الجهاز.</p>
    <div id="automaticBackupRows">${this.snapshotRows()}</div>
    <button class="btn success mt-12" data-commercial-action="autoSnapshotNow">إنشاء نسخة الآن</button>
+   <button class="btn soft mt-12" data-commercial-action="repairSnapshotIndex">إصلاح النسخ التلقائي</button>
    <button class="btn soft mt-12" data-commercial-action="restoreLatestSnapshot">استعادة أحدث نسخة</button>
    <button class="btn ghost mt-12" data-commercial-action="confirmOffsiteBackup">أكدت إن النسخة محفوظة خارج التليفون</button>
    <p><small class="muted">لا تؤكد قبل ما تتأكد إن الملف موجود فعلًا على جهاز تاني أو على Drive.</small></p></div>`;
@@ -30285,6 +30386,15 @@
         if (await AutoOps.take("manual")) toast("تم حفظ نسخة تلقائية على الجهاز", "ok");
         else toast(AutoOps.snapshotStatus().quota ? "مساحة التخزين لا تكفي لحفظ النسخة التلقائية. احذف ملفات غير لازمة ثم أعد المحاولة." : "تعذر حفظ نسخة تلقائية على الجهاز.", "error");
         if (UI5.current === "backup-center") UI5.openPage("backup-center");
+      } catch (e) {
+        toast(e.message, "error");
+      }
+    },
+    async repairSnapshotIndex() {
+      try {
+        this.requireProtectionAdmin();
+        await AutoOps.repairSnapshotIndex();
+        toast("تم إصلاح فهرس النسخ التلقائي", "ok");
       } catch (e) {
         toast(e.message, "error");
       }

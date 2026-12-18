@@ -26,6 +26,13 @@ const CommercialActions={
    if(UI.current==='backup-center')UI.openPage('backup-center');
   }catch(e){toast(e.message,'error')}
  },
+ async repairSnapshotIndex(){
+  try{
+   this.requireProtectionAdmin();
+   await AutoOps.repairSnapshotIndex();
+   toast('تم إصلاح فهرس النسخ التلقائي','ok');
+  }catch(e){toast(e.message,'error')}
+ },
  async restoreLatestSnapshot(){
   try{this.requireProtectionAdmin();await AutoOps.restoreLatest()}catch(e){toast(e.message,'error')}
  },

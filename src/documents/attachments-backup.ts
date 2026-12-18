@@ -63,7 +63,7 @@ const Backup={
  async normalizeLegacy(raw){if(raw?.formatVersion>=4&&(raw?.format==='erp-professional-suite-backup'||raw?.format==='erp-professional-suite-archive'))return raw;if(raw?.format==='erp-professional-suite-portable'||raw?.format==='erp-professional-suite-backup'){const files=raw.files||[],attachments=[],blobMap=new Map<string,any>();for(const f of files){const blob=this.base64ToBlob(f.data,f.mime),hash=await this.blobHash(blob);attachments.push({id:f.id,name:f.name||f.id,mime:f.mime||'',size:blob.size,sha256:hash});if(!blobMap.has(hash))blobMap.set(hash,{sha256:hash,mime:f.mime||'',size:blob.size,data:f.data})}return{...raw,format:raw.kind==='archive'?'erp-professional-suite-archive':'erp-professional-suite-backup',formatVersion:4,attachments,blobs:[...blobMap.values()]}}return{format:'legacy',formatVersion:1,kind:'backup',data:raw,attachments:[],blobs:[]}},
  async verifyPackage(pkg){const data=pkg.data;if(!data||!Array.isArray(data.accounts)||!Array.isArray(data.users))throw new Error('ملف النسخة غير صالح');const blobMap=new Map<string,any>((pkg.blobs||[]).map((x:any)=>[x.sha256,x] as [string,any]));const ids=new Set((pkg.attachments||[]).map(x=>x.id));for(const a of data.attachments||[])if(!ids.has(a.id))throw new Error(`النسخة غير مكتملة: محتوى المرفق ${a.fileName||a.id} مفقود`);for(const a of pkg.attachments||[]){const b=blobMap.get(a.sha256);if(!b)throw new Error(`النسخة غير مكتملة: مرفق ${a.name||a.id} مفقود`);const blob=this.base64ToBlob(b.data,b.mime||a.mime),hash=await this.blobHash(blob);if(hash!==a.sha256||blob.size!==N(a.size))throw new Error(`فشل فحص سلامة المرفق ${a.name||a.id}`)}if(pkg.checksum){const check=await this.checksum(JSON.stringify({data:pkg.data,attachments:pkg.attachments||[],blobs:pkg.blobs||[]}));if(check!==pkg.checksum)throw new Error('فشل فحص سلامة الملف؛ النسخة قد تكون تالفة أو ناقصة')}return true},
  async read(file){if(!file)throw new Error('اختر ملف النسخة');let raw;try{raw=JSON.parse(await file.text())}catch(_){throw new Error('الملف غير صالح أو غير قابل للقراءة')}const pkg=await this.normalizeLegacy(raw);await this.verifyPackage(pkg);const d=pkg.data;if(d.meta?.schema!==APP.schema&&d.meta?.schema!=='erp-professional-suite-v8')throw new Error('ملف النسخة غير متوافق مع هذا النظام');const currentCompany=S(DB.data?.company?.companyId||DB.data?.license?.companyId||''),fileCompany=S(pkg.companyId||d.company?.companyId||d.license?.companyId||'');if(currentCompany&&fileCompany&&currentCompany!==fileCompany)throw new Error('هذه النسخة تخص شركة مختلفة ولا يمكن فتحها هنا');return pkg},
- async restorePackage(pkg){if(pkg.kind==='archive')throw new Error('ملف الأرشيف للعرض فقط ولا يمكن استعادته كبيانات تشغيل');await this.verifyPackage(pkg);const d=deep(pkg.data),blobMap=new Map<string,any>((pkg.blobs||[]).map((x:any)=>[x.sha256,x] as [string,any]));d.meta={...(d.meta||{}),schema:APP.schema,version:APP.version,setupComplete:d.meta?.setupComplete!==false,restoredAt:now(),restoredFrom:'backup'};clearOffsiteConfirmation(d);if(ServerStore.available===true||ServerStore.remoteRequired?.()){if(!(await ServerStore.probe(true))||!ServerStore.authenticated)throw new Error('يجب تسجيل الدخول كمدير لاستعادة النسخة');for(const f of pkg.attachments||[]){const b=blobMap.get(f.sha256),blob=this.base64ToBlob(b.data,b.mime||f.mime),file=new File([blob],f.name||f.id,{type:f.mime||b.mime||'application/octet-stream'});await AttachmentStore.put(f.id,file)}const r=await ServerStore.restoreState(d,(pkg.attachments||[]).map(f=>f.id));if(!r?.ok)throw new Error('تعذر استعادة النسخة على الخادم');await AttachmentStore.clear();if(!(await DataStore.localPut(d)))throw new Error('تعذر حفظ بيانات النسخة المستعادة');try{sessionStorage.removeItem(APP.session)}catch(_){}showBackupWarningAfterRestore();toast('تمت استعادة النسخة بنجاح. سيتم إعادة تسجيل الدخول.','ok');setTimeout(()=>location.reload(),700);return r}await AutoOps.take('before-restore');DB.beginRestore();
+ async restorePackage(pkg){if(pkg.kind==='archive')throw new Error('ملف الأرشيف للعرض فقط ولا يمكن استعادته كبيانات تشغيل');await this.verifyPackage(pkg);const d=deep(pkg.data),blobMap=new Map<string,any>((pkg.blobs||[]).map((x:any)=>[x.sha256,x] as [string,any]));d.meta={...(d.meta||{}),schema:APP.schema,version:APP.version,setupComplete:d.meta?.setupComplete!==false,restoredAt:now(),restoredFrom:'backup'};clearOffsiteConfirmation(d);preserveLocalExport(d);if(ServerStore.available===true||ServerStore.remoteRequired?.()){if(!(await ServerStore.probe(true))||!ServerStore.authenticated)throw new Error('يجب تسجيل الدخول كمدير لاستعادة النسخة');for(const f of pkg.attachments||[]){const b=blobMap.get(f.sha256),blob=this.base64ToBlob(b.data,b.mime||f.mime),file=new File([blob],f.name||f.id,{type:f.mime||b.mime||'application/octet-stream'});await AttachmentStore.put(f.id,file)}const r=await ServerStore.restoreState(d,(pkg.attachments||[]).map(f=>f.id));if(!r?.ok)throw new Error('تعذر استعادة النسخة على الخادم');await AttachmentStore.clear();if(!(await DataStore.localPut(d)))throw new Error('تعذر حفظ بيانات النسخة المستعادة');try{sessionStorage.removeItem(APP.session)}catch(_){}showBackupWarningAfterRestore();toast('تمت استعادة النسخة بنجاح. سيتم إعادة تسجيل الدخول.','ok');setTimeout(()=>location.reload(),700);return r}await AutoOps.take('before-restore');DB.beginRestore();
  try{
  await DB.saveQueue;
  await DataStore.withLock(async()=>{
@@ -97,7 +97,7 @@ type SnapshotEntry = {
 };
 type SnapshotIndex = {
  format: 'erp-autosnapshot-index'; version: 1; entries: SnapshotEntry[];
- blockedReason?: 'quota'; blockedUntil?: number; lastError?: string;
+ protectedKeys?: string[]; blockedReason?: 'quota'; blockedUntil?: number; lastError?: string;
 };
 type SnapshotState = typeof DB.data;
 type SnapshotRecord = Omit<SnapshotEntry, 'key' | 'corrupt'> & {
@@ -110,6 +110,13 @@ let snapshotRestoreInProgress = false;
 let scheduledSnapshot: ReturnType<typeof setTimeout>;
 let snapshotIndex = emptySnapshotIndex();
 let snapshotBlockedUntil = 0;
+let snapshotIndexDamaged = false;
+const INDEX_ERROR = 'فهرس النسخ التلقائية تالف أو غير قابل للقراءة؛ لم يتم حذف أي نسخة.';
+const REPAIR_ERROR = 'فشل إصلاح النسخ التلقائي؛ لم يتم تعديل الفهرس أو النسخ.';
+
+function snapshotKeys(keys: IDBValidKey[]): string[] {
+ return keys.filter((key): key is string=>typeof key==='string' && key.startsWith('autosnapshot:') && key!==SNAPSHOT_INDEX_KEY);
+}
 
 function emptySnapshotIndex(): SnapshotIndex {
  return {format:'erp-autosnapshot-index',version:1,entries:[]};
@@ -117,9 +124,10 @@ function emptySnapshotIndex(): SnapshotIndex {
 
 function parseSnapshotIndex(value: SnapshotIndex | undefined, stored = value !== undefined): SnapshotIndex {
  if(!stored)return emptySnapshotIndex();
- const invalidIndex='فهرس النسخ التلقائية تالف أو غير قابل للقراءة؛ لم يتم حذف أي نسخة.';
- if(value?.format!=='erp-autosnapshot-index' || value.version!==1 || !Array.isArray(value.entries)){
-  throw new Error(invalidIndex);
+ if(value?.format!=='erp-autosnapshot-index' || value.version!==1 || !Array.isArray(value.entries) ||
+   (value.protectedKeys!==undefined && (!Array.isArray(value.protectedKeys) ||
+    value.protectedKeys.some(key=>typeof key!=='string')))){
+  throw new Error(INDEX_ERROR);
  }
  let previousEpoch=Infinity;
  for(const entry of value.entries){
@@ -128,11 +136,17 @@ function parseSnapshotIndex(value: SnapshotIndex | undefined, stored = value !==
     !['startup','scheduled','manual','before-restore'].includes(entry.reason) ||
     typeof entry.checksum!=='string' || !entry.checksum || !Number.isSafeInteger(entry.bytes) || entry.bytes<0 ||
     typeof entry.appVersion!=='string'){
-   throw new Error(invalidIndex);
+   throw new Error(INDEX_ERROR);
   }
   previousEpoch=epoch;
  }
  return value;
+}
+
+function readSnapshotIndex(value: SnapshotIndex | undefined, keys: IDBValidKey[]): SnapshotIndex {
+ const stored=keys.includes(SNAPSHOT_INDEX_KEY);
+ if(!stored && snapshotKeys(keys).length)throw new Error(INDEX_ERROR);
+ return parseSnapshotIndex(value,stored);
 }
 
 function snapshotRequest<T>(request: IDBRequest<T>): Promise<T> {
@@ -143,14 +157,14 @@ function snapshotRequest<T>(request: IDBRequest<T>): Promise<T> {
 }
 
 // All changes to the index and its records commit together, including rotation.
-function changeSnapshotIndex(db: IDBDatabase, change: (index: SnapshotIndex, store: IDBObjectStore, keys: IDBValidKey[]) => SnapshotIndex): Promise<SnapshotIndex> {
+function changeSnapshotIndex(db: IDBDatabase, change: (index: SnapshotIndex, store: IDBObjectStore, keys: IDBValidKey[]) => SnapshotIndex, decode = readSnapshotIndex): Promise<SnapshotIndex> {
  return new Promise((resolve,reject)=>{
   const tx=db.transaction('state','readwrite'),store=tx.objectStore('state');
   const request=store.get(SNAPSHOT_INDEX_KEY),keys=store.getAllKeys();
   let index: SnapshotIndex;
   let failure: unknown;
   keys.onsuccess=()=>{
-   try{index=change(parseSnapshotIndex(request.result,keys.result.includes(SNAPSHOT_INDEX_KEY)),store,keys.result)}
+   try{index=change(decode(request.result,keys.result),store,keys.result)}
    catch(error){failure=error;tx.abort()}
   };
   tx.onerror=event=>{failure=failure || (event.target as IDBRequest).error};
@@ -169,6 +183,14 @@ function clearOffsiteConfirmation(state: SnapshotState) {
  delete state.meta.lastOffsiteBackupName;
 }
 
+function preserveLocalExport(state: SnapshotState) {
+ const localMeta=DB.data?.meta;
+ for(const key of ['lastLocalExportAt','lastLocalExportName']){
+  if(localMeta?.[key]===undefined)delete state.meta[key];
+  else state.meta[key]=localMeta[key];
+ }
+}
+
 function showBackupWarningAfterRestore() {
  try{sessionStorage.removeItem(WARNING_DISMISSED_KEY)}catch{}
  AutoSnapshot.refreshDisplay();
@@ -179,14 +201,24 @@ const AutoSnapshot={
  async list(): Promise<SnapshotEntry[]> {
   const db: IDBDatabase=await DataStore.open();
   if(!db)return [];
-  snapshotIndex=parseSnapshotIndex(await snapshotRequest(db.transaction('state').objectStore('state').get(SNAPSHOT_INDEX_KEY)));
-  return snapshotIndex.entries;
+  try{
+   const store=db.transaction('state').objectStore('state');
+   const [index,keys]=await Promise.all([snapshotRequest(store.get(SNAPSHOT_INDEX_KEY)),snapshotRequest(store.getAllKeys())]);
+   snapshotIndex=readSnapshotIndex(index,keys);
+   snapshotIndexDamaged=false;
+   return snapshotIndex.entries;
+  }catch{
+   snapshotIndexDamaged=true;
+   snapshotIndex=emptySnapshotIndex();
+   throw new Error(INDEX_ERROR);
+  }
  },
  status(){
   const latest=snapshotIndex.entries[0],meta=DB.data?.meta;
   const days=Math.floor((Date.now()-Date.parse(latest?.takenAt))/DAY_MS);
   return {
    latest,count:snapshotIndex.entries.filter(entry=>!entry.corrupt).length,keep:AUTOSNAPSHOT_KEEP,
+   indexDamaged:snapshotIndexDamaged,
    corrupt:snapshotIndex.entries.some(entry=>entry.corrupt),
    quota:Math.max(snapshotBlockedUntil,snapshotIndex.blockedUntil||0)>Date.now(),
    staleDays:days*DAY_MS>=AUTOSNAPSHOT_STALE_MS?days:0,
@@ -214,7 +246,9 @@ const AutoSnapshot={
     const newest=index.entries[0];
     if(DB.restoring || (index.blockedUntil||0)>Date.now() ||
       (!force && newest && (newest.checksum===checksum || Date.now()-Date.parse(newest.takenAt)<AUTOSNAPSHOT_MIN_GAP_MS)))return index;
-    const epoch=Math.max(Date.parse(now()),newest?Date.parse(newest.takenAt)+1:0);
+    let epoch=Math.max(Date.parse(now()),newest?Date.parse(newest.takenAt)+1:0);
+    const occupied=new Set(keys);
+    while(occupied.has('autosnapshot:'+epoch))epoch++;
     const takenAt=new Date(epoch).toISOString(),key='autosnapshot:'+epoch;
     const summary={takenAt,reason,checksum,bytes:new TextEncoder().encode(json).byteLength,appVersion:APP.version};
     const record: SnapshotRecord={format:'erp-professional-suite-autosnapshot',formatVersion:1,...summary,
@@ -223,9 +257,10 @@ const AutoSnapshot={
     const entry={key,...summary};
     written=true;
     const next={...emptySnapshotIndex(),entries:[entry,...index.entries].slice(0,AUTOSNAPSHOT_KEEP)};
+    if(index.protectedKeys)next.protectedKeys=index.protectedKeys;
     store.put(record,key);
     store.put(next,SNAPSHOT_INDEX_KEY);
-    const keep=new Set<IDBValidKey>([SNAPSHOT_INDEX_KEY,...next.entries.map(item=>item.key)]);
+    const keep=new Set<IDBValidKey>([SNAPSHOT_INDEX_KEY,...next.entries.map(item=>item.key),...(index.protectedKeys||[])]);
     for(const storedKey of keys){
      if(typeof storedKey==='string' && storedKey.startsWith('autosnapshot:') && !keep.has(storedKey))store.delete(storedKey);
     }
@@ -237,8 +272,9 @@ const AutoSnapshot={
     if(error?.name!=='QuotaExceededError')throw error;
     await changeSnapshotIndex(db,(index,store)=>{
      if(index.entries.length<2)return index;
-     const oldest=index.entries[index.entries.length-1];
-     index.entries.pop();
+     const oldest=index.entries.slice(1).reverse().find(entry=>!index.protectedKeys?.includes(entry.key));
+     if(!oldest)return index;
+     index.entries=index.entries.filter(entry=>entry.key!==oldest.key);
      store.delete(oldest.key);
      store.put(index,SNAPSHOT_INDEX_KEY);
      return index;
@@ -252,6 +288,7 @@ const AutoSnapshot={
    DB.data.meta.lastSnapshotReason=updated.entries[0].reason;
    return true;
   }catch(error){
+   if(error?.message===INDEX_ERROR){snapshotIndexDamaged=true;return false}
    const quota=error?.name==='QuotaExceededError';
    if(quota)snapshotBlockedUntil=Date.now()+AUTOSNAPSHOT_QUOTA_RETRY_MS;
    if(db){
@@ -265,6 +302,49 @@ const AutoSnapshot={
     }catch{ /* An exhausted store can reject even the error record. */ }
    }
    return false;
+  }finally{
+   snapshotInProgress=false;
+   this.refreshDisplay();
+  }
+ },
+ async repair(){
+  if(!isSnapshotAdmin())throw new Error('هذه العملية متاحة لمدير النظام فقط');
+  if(snapshotInProgress || snapshotRestoreInProgress || DB.restoring)throw new Error('توجد عملية نسخ أو استعادة جارية؛ انتظر اكتمالها.');
+  snapshotInProgress=true;
+  try{
+   const db: IDBDatabase=await DataStore.open();
+   if(!db)throw new Error(REPAIR_ERROR);
+   const keys=snapshotKeys(await snapshotRequest(db.transaction('state').objectStore('state').getAllKeys()));
+   const candidates: SnapshotEntry[]=[];
+   for(const key of keys){
+    const record=await snapshotRequest<SnapshotRecord>(db.transaction('state').objectStore('state').get(key));
+    if(record?.format!=='erp-professional-suite-autosnapshot' || record.formatVersion!==1 ||
+      !record.data?.meta || !Array.isArray(record.data.accounts))continue;
+    const {takenAt,reason,checksum,bytes,appVersion}=record;
+    const entry={key,takenAt,reason,checksum,bytes,appVersion};
+    try{
+     parseSnapshotIndex({...emptySnapshotIndex(),entries:[entry]});
+     const serialized=JSON.stringify(record.data);
+     if(new TextEncoder().encode(serialized).byteLength===bytes && await Backup.checksum(serialized)===checksum){
+      candidates.push(entry);
+     }
+    }catch{ /* A malformed record must not stop validation of the other copies. */ }
+   }
+   if(!candidates.length)throw new Error(REPAIR_ERROR);
+   candidates.sort((a,b)=>Date.parse(b.takenAt)-Date.parse(a.takenAt));
+   const repaired={...emptySnapshotIndex(),entries:candidates.slice(0,AUTOSNAPSHOT_KEEP),protectedKeys:keys};
+   const scanned=new Set(keys);
+   snapshotIndex=await changeSnapshotIndex(db,(_,store,storedKeys)=>{
+    const current=snapshotKeys(storedKeys);
+    if(DB.restoring || current.length!==scanned.size || current.some(key=>!scanned.has(key)))throw new Error(REPAIR_ERROR);
+    store.put(repaired,SNAPSHOT_INDEX_KEY);
+    return repaired;
+   },emptySnapshotIndex);
+   snapshotIndexDamaged=false;
+   snapshotBlockedUntil=0;
+  }catch{
+   try{await this.list()}catch{}
+   throw new Error(REPAIR_ERROR);
   }finally{
    snapshotInProgress=false;
    this.refreshDisplay();
@@ -342,15 +422,16 @@ const AutoSnapshot={
  renderWarningBar(){
   const bar=document.getElementById('backupWarningBar');
   if(!bar)return;
-  const {quota,localExportAt,offsiteBackupAt}=this.status();
+  const {indexDamaged,quota,localExportAt,offsiteBackupAt}=this.status();
   const days=Math.floor((Date.now()-Date.parse(offsiteBackupAt))/DAY_MS);
   let message='';
-  if(quota)message='النسخ التلقائي على الجهاز متوقف: مساحة التخزين لا تكفي.';
+  if(indexDamaged)message='النسخ التلقائي على الجهاز متوقف: الفهرس تالف. افتح النسخ الاحتياطي لإصلاحه.';
+  else if(quota)message='النسخ التلقائي على الجهاز متوقف: مساحة التخزين لا تكفي.';
   else if(!offsiteBackupAt)message='لم تؤكد بعد أن هناك نسخة احتياطية محفوظة خارج هذا الجهاز. إذا فُقد الجهاز، ستفقد البيانات.';
   else if(days>=OFFSITE_STALE_DAYS)message=`آخر تأكيد لنسخة احتياطية خارج هذا الجهاز كان قبل ${days} يومًا. إذا فُقد الجهاز أو تلف، ستفقد البيانات.`;
   let dismissed=false;
   try{dismissed=sessionStorage.getItem(WARNING_DISMISSED_KEY)==='1'}catch{}
-  if(!isSnapshotAdmin() || dismissed || !message){bar.classList.add('hidden');return}
+  if(!isSnapshotAdmin() || (dismissed && !indexDamaged) || !message){bar.classList.add('hidden');return}
   const localNote=localExportAt && (!offsiteBackupAt || Date.parse(localExportAt)>Date.parse(offsiteBackupAt))
    ?`<small>آخر ملف نسخة على هذا الجهاز: ${esc(formatDateTime(localExportAt))}. وجوده على التليفون لا يحميك من فقدانه.</small>`:'';
   bar.innerHTML=`<div>${message}${localNote}</div><div class="quick-actions"><button class="btn soft" data-ui-page="backup-center">فتح النسخ الاحتياطي</button><button type="button" class="btn ghost" data-dismiss-backup-warning>لاحقًا</button></div>`;
@@ -373,6 +454,11 @@ SaveHooks.registerAfterSave(()=>AutoSnapshot.afterSave());
 const AutoOps={snapshot(reason: 'startup' | 'scheduled' = 'scheduled'){return AutoSnapshot.take(reason,false)},
  take(reason: SnapshotReason){return AutoSnapshot.take(reason)},
  restoreLatest(){return AutoSnapshot.restoreLatest()},
+ repairSnapshotIndex(){return AutoSnapshot.repair()},
+ async refreshSnapshotStatus(){
+  try{await AutoSnapshot.list()}catch{}
+  AutoSnapshot.refreshDisplay();
+ },
  renderWarningBar(){AutoSnapshot.renderWarningBar()},
  confirmOffsiteBackup(){return AutoSnapshot.confirmOffsiteBackup()},
  snapshotStatus(){return AutoSnapshot.status()},
