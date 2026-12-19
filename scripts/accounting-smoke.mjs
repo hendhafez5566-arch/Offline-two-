@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
@@ -82,6 +83,19 @@ const reverseInvoice=Invoices.create({kind:'customer',partyId:customer.id,partyT
 const reverseReceipt=Transactions.addReceipt({partyType:'customer',partyId:customer.id,treasuryId:treasury.id,amount:1000,currency:'EGP',date,note:'تحصيل سيعكس',paymentMethod:'cash',invoiceId:reverseInvoice.id});
 if(Math.abs(Invoices.remaining(reverseInvoice))>.01)throw new Error('Full receipt allocation failed');Transactions.voidReceipt(reverseReceipt.id,'اختبار العكس');
 const journals=DB.data.journals.filter(x=>x.status!=='void'),imbalanced=journals.filter(j=>Math.abs((j.lines||[]).reduce((z,l)=>z+(Number(l.baseDebit)||0)-(Number(l.baseCredit)||0),0))>.01),critical=Accounting.audit().filter(x=>x.level==='critical');
+assert.equal(critical.filter(issue=>issue.code.startsWith('DOC_')).length,0);
+for(const invoice of [sales,purchase,sarInvoice]){
+ const price=invoice.lines[0].price;
+ try{
+  invoice.lines[0].price=price+100;
+  const discrepancies=Accounting.audit().filter(issue=>issue.code==='DOC_AMOUNT_VS_JOURNAL_INVOICE');
+  assert.equal(discrepancies.length,1);
+  assert.equal(discrepancies[0].refId,invoice.id);
+  assert.ok(discrepancies[0].msg.includes(invoice.no));
+ }finally{
+  invoice.lines[0].price=price;
+ }
+}
 const probeReceived={id:'PO-INTEGRITY-RECEIVED',no:'PO-CHECK-1',status:'received'},probeStale={id:'PO-INTEGRITY-STALE',no:'PO-CHECK-2',status:'converted'};DB.data.purchaseOrders.push(probeReceived,probeStale);const probeReport=Accounting.integrityReport(),integrityDetections={receivedNotInvoiced:probeReport.issues.some(x=>x.code==='RECEIVED_NOT_INVOICED'&&x.refId===probeReceived.id),staleConverted:probeReport.issues.some(x=>x.code==='PO_STALE_CONVERTED'&&x.refId===probeStale.id)};DB.data.purchaseOrders=DB.data.purchaseOrders.filter(x=>![probeReceived.id,probeStale.id].includes(x.id));Accounting.integrityReport();
 const result={validation:{invalidQtyBlocked,invalidDiscountBlocked},integrityDetections,vendorAdvance:{allocated:Invoices.allocations(linkedVendorInvoice.id),remaining:Invoices.remaining(linkedVendorInvoice),unrelatedRemaining:Invoices.remaining(unrelatedVendorCustomerInvoice),advanceAfter:Accounting.customerAdvance('customer',vendorAdvanceCustomer.id).EGP||0},contractAdvance:{advanceBeforeInvoice:contractAdvanceBeforeInvoice,advanceAfterInvoice:Accounting.supplierAdvance(contractSupplier.id).EGP||0,relatedAllocated:Invoices.allocations(relatedContractInvoice.id),relatedRemaining:Invoices.remaining(relatedContractInvoice),unrelatedRemaining:Invoices.remaining(unrelatedSupplierInvoice),sourceId:contractAdvance.sourceId},prePostCustomer:{status:preDraft.status,allocated:Invoices.allocations(preDraft.id),remaining:Invoices.remaining(preDraft)},prePostSupplier:{status:prePurchase.status,allocated:Invoices.allocations(prePurchase.id),remaining:Invoices.remaining(prePurchase)},prePostVoid:{status:preVoidDraft.status,remaining:Invoices.remaining(preVoidDraft)},sales:{total:Invoices.total(sales),received:receipt.amount,remaining:Invoices.remaining(sales)},purchase:{total:Invoices.total(purchase),paid:payment.amount,remaining:Invoices.remaining(purchase)},sar:{rate:Currency.rate('SAR',date),total:Invoices.total(sarInvoice),received:sarReceipt.amount,remaining:Invoices.remaining(sarInvoice)},multiAllocation:{firstRemaining:Invoices.remaining(multiA),secondRemaining:Invoices.remaining(multiB),allocations:(multiReceipt.allocations||[]).length},reversal:{remainingAfterVoid:Invoices.remaining(reverseInvoice)},journals:journals.length,imbalanced:imbalanced.length,criticalAudit:critical.length};
 console.log(JSON.stringify(result,null,2));

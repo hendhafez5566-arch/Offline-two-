@@ -651,7 +651,7 @@
   var accountTypeLabel = /* @__PURE__ */ __name((t) => ({ asset: "أصول", liability: "خصوم", equity: "حقوق ملكية", revenue: "إيرادات", expense: "مصروفات", group: "مجموعة" })[t] || t, "accountTypeLabel");
   var natureLabel = /* @__PURE__ */ __name((n) => ({ debit: "مدين", credit: "دائن" })[n] || n, "natureLabel");
   var expenseModeLabel = /* @__PURE__ */ __name((m) => ({ paid: "مدفوع الآن", accrued: "مستحق", prepaid: "مصروف مقدم" })[m] || m, "expenseModeLabel");
-  var APP = { name: "Elhafez", product: "نظام السياحة والحج والعمرة", descriptionAr: "نظام إدارة شركات السياحة والحج والعمرة", manufacturer: "Elhafez Technology", tagline: "حلول البرمجيات والذكاء الاصطناعي", version: "32.5.84", offlineEdition: true, schema: "erp-professional-suite-v32.2-commercial-offline", storage: "erp_professional_suite_v32_2_commercial_offline", session: "erp_suite_v32_2_commercial_offline_user", filesDb: "erp_professional_suite_v32_2_commercial_offline_files", dataDb: "erp_professional_suite_v32_2_commercial_offline_data", tenantStorage: "erp_suite_v32_2_commercial_offline_tenant", legacyStorage: "", legacyFilesDb: "" };
+  var APP = { name: "Elhafez", product: "نظام السياحة والحج والعمرة", descriptionAr: "نظام إدارة شركات السياحة والحج والعمرة", manufacturer: "Elhafez Technology", tagline: "حلول البرمجيات والذكاء الاصطناعي", version: "32.5.85", offlineEdition: true, schema: "erp-professional-suite-v32.2-commercial-offline", storage: "erp_professional_suite_v32_2_commercial_offline", session: "erp_suite_v32_2_commercial_offline_user", filesDb: "erp_professional_suite_v32_2_commercial_offline_files", dataDb: "erp_professional_suite_v32_2_commercial_offline_data", tenantStorage: "erp_suite_v32_2_commercial_offline_tenant", legacyStorage: "", legacyFilesDb: "" };
   if (document.querySelector?.('meta[name="erp-accounting-mode"][content="connected"]')) {
     APP.offlineEdition = false;
     APP.storage += "_connected";
@@ -6926,6 +6926,36 @@
         }
       }
       for (const c of Currency2.active()) if (c.code !== d.settings.baseCurrency && !(Currency2.rate(c.code) > 0)) issues.push({ level: "critical", code: "FX_RATE", msg: `سعر صرف غير صالح للعملة ${c.code}` });
+      const invoiceJournals = /* @__PURE__ */ new Map();
+      for (const journal of d.journals) {
+        if (journal.status !== "posted" || journal.refType !== "invoice") continue;
+        const entries = invoiceJournals.get(journal.refId);
+        if (entries) entries.push(journal);
+        else invoiceJournals.set(journal.refId, [journal]);
+      }
+      for (const invoice of d.invoices.filter(live)) {
+        if (invoice.status === "draft") continue;
+        const journals = invoiceJournals.get(invoice.id);
+        if (!journals) continue;
+        const supplier = invoice.kind === "supplier";
+        const accountId = supplier ? "2100" : invoice.partyType === "agent" ? "1210" : "1200";
+        const lines = journals.flatMap((journal) => journal.lines.filter((line) => line.accountId === accountId));
+        const posted = lines.reduce((sum, line) => {
+          if (line.currency !== invoice.currency || line.baseOnly) return sum;
+          return sum + (supplier ? N(line.credit) - N(line.debit) : N(line.debit) - N(line.credit));
+        }, 0);
+        const expected = Invoices.total(invoice);
+        if (!lines.length || Math.abs(expected - posted) > 0.01) {
+          issues.push({
+            level: "critical",
+            code: lines.length ? "DOC_AMOUNT_VS_JOURNAL_INVOICE" : "DOC_JOURNAL_NO_AMOUNT",
+            category: "invoices",
+            page: "invoices",
+            refId: invoice.id,
+            msg: `الفاتورة ${invoice.no}: مبلغ المستند ${fmt(expected)} والمُرحَّل في القيد ${fmt(posted)}`
+          });
+        }
+      }
       for (const inv of d.invoices.filter(live)) {
         const total = Invoices.total(inv), alloc = Invoices.allocations(inv.id), adj = Invoices.adjustmentEffect(inv.id);
         const net = Math.max(0, total + adj), backedAdvance = DB2.data.invoiceAdjustments.filter((x2) => live(x2) && x2.invoiceId === inv.id).reduce((z, x2) => z + N(x2.advanceEffect), 0);
