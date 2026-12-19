@@ -97,7 +97,7 @@ type SnapshotEntry = {
 };
 type SnapshotIndex = {
  format: 'erp-autosnapshot-index'; version: 1; entries: SnapshotEntry[];
- protectedKeys?: string[]; blockedReason?: 'quota'; blockedUntil?: number; lastError?: string;
+ blockedReason?: 'quota'; blockedUntil?: number; lastError?: string;
 };
 type SnapshotState = typeof DB.data;
 type SnapshotRecord = Omit<SnapshotEntry, 'key' | 'corrupt'> & {
@@ -124,9 +124,7 @@ function emptySnapshotIndex(): SnapshotIndex {
 
 function parseSnapshotIndex(value: SnapshotIndex | undefined, stored = value !== undefined): SnapshotIndex {
  if(!stored)return emptySnapshotIndex();
- if(value?.format!=='erp-autosnapshot-index' || value.version!==1 || !Array.isArray(value.entries) ||
-   (value.protectedKeys!==undefined && (!Array.isArray(value.protectedKeys) ||
-    value.protectedKeys.some(key=>typeof key!=='string')))){
+ if(value?.format!=='erp-autosnapshot-index' || value.version!==1 || !Array.isArray(value.entries)){
   throw new Error(INDEX_ERROR);
  }
  let previousEpoch=Infinity;
@@ -257,10 +255,9 @@ const AutoSnapshot={
     const entry={key,...summary};
     written=true;
     const next={...emptySnapshotIndex(),entries:[entry,...index.entries].slice(0,AUTOSNAPSHOT_KEEP)};
-    if(index.protectedKeys)next.protectedKeys=index.protectedKeys;
     store.put(record,key);
     store.put(next,SNAPSHOT_INDEX_KEY);
-    const keep=new Set<IDBValidKey>([SNAPSHOT_INDEX_KEY,...next.entries.map(item=>item.key),...(index.protectedKeys||[])]);
+    const keep=new Set<IDBValidKey>([SNAPSHOT_INDEX_KEY,...next.entries.map(item=>item.key)]);
     for(const storedKey of keys){
      if(typeof storedKey==='string' && storedKey.startsWith('autosnapshot:') && !keep.has(storedKey))store.delete(storedKey);
     }
@@ -272,7 +269,7 @@ const AutoSnapshot={
     if(error?.name!=='QuotaExceededError')throw error;
     await changeSnapshotIndex(db,(index,store)=>{
      if(index.entries.length<2)return index;
-     const oldest=index.entries.slice(1).reverse().find(entry=>!index.protectedKeys?.includes(entry.key));
+     const oldest=index.entries[index.entries.length-1];
      if(!oldest)return index;
      index.entries=index.entries.filter(entry=>entry.key!==oldest.key);
      store.delete(oldest.key);
@@ -332,7 +329,7 @@ const AutoSnapshot={
    }
    if(!candidates.length)throw new Error(REPAIR_ERROR);
    candidates.sort((a,b)=>Date.parse(b.takenAt)-Date.parse(a.takenAt));
-   const repaired={...emptySnapshotIndex(),entries:candidates.slice(0,AUTOSNAPSHOT_KEEP),protectedKeys:keys};
+   const repaired={...emptySnapshotIndex(),entries:candidates.slice(0,AUTOSNAPSHOT_KEEP)};
    const scanned=new Set(keys);
    snapshotIndex=await changeSnapshotIndex(db,(_,store,storedKeys)=>{
     const current=snapshotKeys(storedKeys);

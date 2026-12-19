@@ -344,8 +344,19 @@ for(const [key, original] of originalSnapshots){
  assert.deepEqual(records.get(key),original);
  assert.equal(await Backup.checksum(JSON.stringify(original.data)),original.checksum);
 }
-for(let attempt=0;attempt<3;attempt++)assert.equal(await AutoOps.take('manual'),true);
-for(const [key, original] of originalSnapshots)assert.deepEqual(records.get(key),original);
+assert.equal(Object.hasOwn(records.get(indexKey),'protectedKeys'),false);
+// Old repaired indexes may still carry the retired property until their next rotation.
+records.get(indexKey).protectedKeys=[...originalSnapshots.keys()];
+for(let attempt=0;attempt<3;attempt++){
+ DB.data.company.name='نسخة بعد الإصلاح '+attempt;
+ assert.equal((await DB.save(false)).durable,true);
+ assert.equal(await AutoOps.take('manual'),true);
+}
+const storedKeys=[...records.keys()].filter(key=>key.startsWith('autosnapshot:') && key!==indexKey).sort();
+assert.equal(storedKeys.length,3,'Only three physical records remain after rotating repaired snapshots');
+assert.deepEqual(storedKeys,entries().map(entry=>entry.key).sort());
+for(const key of originalSnapshots.keys())assert.equal(records.has(key),false);
+assert.equal(Object.hasOwn(records.get(indexKey),'protectedKeys'),false);
 records.set(indexKey,{format:'broken-index'});
 for(const [key,value] of records){
  if(key.startsWith('autosnapshot:') && key!==indexKey)value.checksum='bad-checksum';
