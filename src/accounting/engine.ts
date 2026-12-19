@@ -81,6 +81,34 @@ const Accounting={
    }
   }
   for(const c of Currency.active())if(c.code!==d.settings.baseCurrency&&!(Currency.rate(c.code)>0))issues.push({level:'critical',code:'FX_RATE',msg:`سعر صرف غير صالح للعملة ${c.code}`});
+  const invoiceJournals=new Map<string,typeof d.journals>();
+  for(const journal of d.journals){
+   if(journal.status!=='posted'||journal.refType!=='invoice')continue;
+   const entries=invoiceJournals.get(journal.refId);
+   if(entries)entries.push(journal);
+   else invoiceJournals.set(journal.refId,[journal]);
+  }
+  for(const invoice of d.invoices.filter(live)){
+   if(invoice.status==='draft')continue;
+   const journals=invoiceJournals.get(invoice.id);
+   if(!journals)continue;
+   const supplier=invoice.kind==='supplier';
+   const accountId=supplier?'2100':invoice.partyType==='agent'?'1210':'1200';
+   const lines=journals.flatMap(journal=>journal.lines.filter(line=>line.accountId===accountId));
+   const posted=lines.reduce((sum,line)=>{
+    if(line.currency!==invoice.currency||line.baseOnly)return sum;
+    return sum+(supplier?N(line.credit)-N(line.debit):N(line.debit)-N(line.credit));
+   },0);
+   const expected=Invoices.total(invoice);
+   if(!lines.length||Math.abs(expected-posted)>0.01){
+    issues.push({
+     level:'critical',
+     code:lines.length?'DOC_AMOUNT_VS_JOURNAL_INVOICE':'DOC_JOURNAL_NO_AMOUNT',
+     category:'invoices',page:'invoices',refId:invoice.id,
+     msg:`الفاتورة ${invoice.no}: مبلغ المستند ${fmt(expected)} والمُرحَّل في القيد ${fmt(posted)}`
+    });
+   }
+  }
   for(const inv of d.invoices.filter(live)){
    const total=Invoices.total(inv),alloc=Invoices.allocations(inv.id),adj=Invoices.adjustmentEffect(inv.id);
    const net=Math.max(0,total+adj),backedAdvance=DB.data.invoiceAdjustments.filter(x=>live(x)&&x.invoiceId===inv.id).reduce((z,x)=>z+N(x.advanceEffect),0);if(alloc-net>backedAdvance+0.01)issues.push({level:'critical',code:'OVER_ALLOCATED',msg:`الفاتورة ${inv.no} مسددة بأكثر من صافيها دون رصيد مقدم مقابل`});

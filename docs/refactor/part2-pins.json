@@ -5,7 +5,7 @@
   "docs/refactor/part2-module-order.json": "d5a95a8fc52ea8aee25cf2fa95b00379958afff04c1108a6f9193f7f420f666e",
   "docs/refactor/refactor-baseline.json": "21815c79498811496d326389a6c244bf7af788cfd0a9530e30c59c238d2156aa",
   "scripts/accounting-constitution-smoke.mjs": "97f1041d525b60ee3d96e6411a043aa29bbfec95e5ad38c4ac133d7eb1a07e53",
-  "scripts/accounting-smoke.mjs": "0b3be089bbe2e9b09f8ab2f43094823c5294293b03fb79c5ebe7daf647b6a943",
+  "scripts/accounting-smoke.mjs": "06bf21e340f2c4e060d0ab535e2610781635bb676bd8edb831bf2e166377257c",
   "scripts/action-integrity-smoke.mjs": "c86e2c68094ef66c2b9b6dcc734db70d0e2a29ae638d9849aef879adb943facd",
   "scripts/advanced-accounting-smoke.mjs": "2c32eab104d98a766d65c61caecfd5a58da7b028a9ed7e6ff1d1c417a7200b42",
   "scripts/android-connectivity-smoke.mjs": "da104744d311b9a51966dd560b53d06bb313a8c0bd248d05489def611ad71ed3",
