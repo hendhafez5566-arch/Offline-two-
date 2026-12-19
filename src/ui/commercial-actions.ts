@@ -4,7 +4,7 @@ import { Seed } from '../core/seed';
 import { ServerStore } from '../persistence/server-store';
 import { DataStore, factoryResetOfflineEdition } from '../persistence/browser-store';
 import { BranchScope, CommercialSupport } from '../commercial/product';
-import { AttachmentStore, Backup } from '../documents/attachments-backup';
+import { AttachmentStore, AutoOps, Backup } from '../documents/attachments-backup';
 import { Auth } from '../security/auth';
 import { Party360 } from './party360';
 import { UI } from './ui';
@@ -16,6 +16,34 @@ import { __set_CommercialActions } from '../core/late-bindings';
 import { notify } from '../composition/early-presentation';
 import { AccessControl } from '../security/access-control';
 const CommercialActions={
+ isAdmin(){return AccessControl.currentUser()?.role==='admin'||AccessControl.currentUser()?.permissions?.all},
+ requireProtectionAdmin(){if(!this.isAdmin())throw new Error('هذه العملية متاحة لمدير النظام فقط')},
+ async autoSnapshotNow(){
+  try{
+   this.requireProtectionAdmin();
+   if(await AutoOps.take('manual'))toast('تم حفظ نسخة تلقائية على الجهاز','ok');
+   else toast(AutoOps.snapshotStatus().quota?'مساحة التخزين لا تكفي لحفظ النسخة التلقائية. احذف ملفات غير لازمة ثم أعد المحاولة.':'تعذر حفظ نسخة تلقائية على الجهاز.','error');
+   if(UI.current==='backup-center')UI.openPage('backup-center');
+  }catch(e){toast(e.message,'error')}
+ },
+ async repairSnapshotIndex(){
+  try{
+   this.requireProtectionAdmin();
+   await AutoOps.repairSnapshotIndex();
+   toast('تم إصلاح فهرس النسخ التلقائي','ok');
+  }catch(e){toast(e.message,'error')}
+ },
+ async restoreLatestSnapshot(){
+  try{this.requireProtectionAdmin();await AutoOps.restoreLatest()}catch(e){toast(e.message,'error')}
+ },
+ async confirmOffsiteBackup(){
+  try{
+   this.requireProtectionAdmin();
+   if(!confirm('تأكيد إن فيه نسخة احتياطية محفوظة خارج التليفون؟ لا تؤكد قبل ما تتأكد إن الملف موجود فعلًا على الجهاز التاني أو على Drive.'))return;
+   await AutoOps.confirmOffsiteBackup();
+   if(UI.current==='backup-center')UI.openPage('backup-center');
+  }catch(e){toast(e.message,'error')}
+ },
  setActivityRange(range){CommercialWorkflows.setActivityRange(composeLegacyCommercialDeps(),range);CommercialActionViews.activityRangeChanged()},
  async clearActivity(range){const labels={day:'آخر 24 ساعة','7d':'آخر 7 أيام','30d':'آخر 30 يومًا','365d':'آخر سنة',all:'كل سجل النشاط'},cut=CommercialWorkflows.activityCut(composeLegacyCommercialDeps(),range);if(!confirm(`مسح ${labels[range]||'السجل'}؟\n\nلن يتم حذف الفواتير أو القيود أو المستندات المالية.`))return;await CommercialWorkflows.clearActivity(composeLegacyCommercialDeps(),range,cut);CommercialActionViews.activityCleaned()},
  bytes(n){n=N(n);if(n<1024)return`${n} B`;if(n<1024**2)return`${fmt(n/1024,1)} KB`;if(n<1024**3)return`${fmt(n/1024**2,1)} MB`;return`${fmt(n/1024**3,2)} GB`},
@@ -32,8 +60,6 @@ __set_CommercialActions(CommercialActions);
 Object.assign(Actions,CommercialActions);
 
 Object.assign(CommercialActions,{
- isAdmin(){return AccessControl.currentUser()?.role==='admin'||AccessControl.currentUser()?.permissions?.all},
- requireProtectionAdmin(){if(!this.isAdmin())throw new Error('هذه العملية متاحة لمدير النظام فقط')},
  async externalBackup(mode='download'){try{this.requireProtectionAdmin();await Backup.export(mode,{kind:'backup',label:'نسخة احتياطية يدوية'});if(UI.current==='backup-center')CommercialPages.loadBackups?.()}catch(e){toast(e.message,'error')}},
  async selectRestoreFile(file){try{this.requireProtectionAdmin();const pkg=await Backup.read(file);if(pkg.kind==='archive')throw new Error('هذا ملف أرشيف للقراءة فقط. افتحه من شاشة الأرشفة بدل الاستعادة.');const m=document.getElementById('modal'),f=document.getElementById('modalForm') as HTMLFormElement;document.getElementById('modalTitle').textContent='استعادة نسخة احتياطية';document.getElementById('modalSubtitle').textContent='تم فحص الملف بنجاح. راجع المعلومات قبل الاستعادة.';document.getElementById('modalIcon').innerHTML=icon('backup');document.getElementById('modalSubmitText').textContent='استعادة النسخة';document.getElementById('modalBody').innerHTML=`<div class="mini-list"><div class="mini-row"><span>تاريخ النسخة</span><b>${formatDateTime(pkg.exportedAt)}</b></div><div class="mini-row"><span>الشركة</span><b>${esc(pkg.companyName||'-')}</b></div><div class="mini-row"><span>المرفقات</span><b>${(pkg.attachments||[]).length}</b></div><div class="mini-row"><span>الملفات الفريدة</span><b>${(pkg.blobs||[]).length}</b></div><div class="mini-row"><span>بصمة التحقق</span><b>سليمة ✅</b></div></div><label class="toggle-line mt-12"><input id="restoreSafetyBackup" type="checkbox" checked> إنشاء نسخة احتياطية خارجية من الوضع الحالي أولًا <b>(موصى به)</b></label>`;m.classList.add('show');f.onsubmit=async e=>{e.preventDefault();const btn=f.querySelector<HTMLButtonElement>('[type=submit]');if(btn)btn.disabled=true;try{if((document.getElementById('restoreSafetyBackup') as HTMLInputElement|null)?.checked)await Backup.export('download',{kind:'backup',label:'قبل الاستعادة'});await Backup.restorePackage(pkg)}catch(err){toast(err.message,'error');if(btn)btn.disabled=false}}}catch(e){toast(e.message,'error')}},
  async createSnapshot(){try{this.requireProtectionAdmin();await CommercialSupport.createSnapshot('نسخة خادمية يدوية');toast('تم إنشاء النسخة الخادمية والتحقق من سلامتها','ok');CommercialPages.loadBackups()}catch(e){toast(e.message,'error')}},

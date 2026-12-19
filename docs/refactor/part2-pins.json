@@ -3,7 +3,7 @@
  "sha256": {
   "docs/refactor/architecture-baseline.json": "6e4d5714c2e6ccc033ad825b4f0f331b512cc1730ce33c2c83c1440c848d6e2d",
   "docs/refactor/part2-module-order.json": "d5a95a8fc52ea8aee25cf2fa95b00379958afff04c1108a6f9193f7f420f666e",
-  "docs/refactor/refactor-baseline.json": "82c4f982303ebe393a3b40ef9a197bc22726a4e52e546f36556d76da81d1fa58",
+  "docs/refactor/refactor-baseline.json": "21815c79498811496d326389a6c244bf7af788cfd0a9530e30c59c238d2156aa",
   "scripts/accounting-constitution-smoke.mjs": "97f1041d525b60ee3d96e6411a043aa29bbfec95e5ad38c4ac133d7eb1a07e53",
   "scripts/accounting-smoke.mjs": "0b3be089bbe2e9b09f8ab2f43094823c5294293b03fb79c5ebe7daf647b6a943",
   "scripts/action-integrity-smoke.mjs": "c86e2c68094ef66c2b9b6dcc734db70d0e2a29ae638d9849aef879adb943facd",
@@ -12,6 +12,7 @@
   "scripts/application-workflow-check.mjs": "bd3c4c9493d118497e61eab7a036725023b22b6b186eee946b627abca8a2e019",
   "scripts/architecture-check.mjs": "54d34214d9eac68cdc85426d4bee3401e33547b3218e6368c13776927e6b49b5",
   "scripts/archive-smoke.mjs": "02cdfdb874a520ef350e48514537ffab452f1bd5c1a4e17a11a2b85fe50189b6",
+  "scripts/autosnapshot-smoke.mjs": "b66d5008b6fb95554a593c269d751555e141a465c42509f359dac879f29a6439",
   "scripts/brand-asset-smoke.mjs": "15f6522d6038252c794e8953c61139c68d623599ef6297ddde8a50e15c918741",
   "scripts/business-workflow-check.mjs": "5f5f3fe80f16df80599d8392b8f866bd33ee4775462a9889ad631f6a4b6bb888",
   "scripts/cancel-integrity-smoke.mjs": "a41ebb7d51fccdcc2daca5253905bd70dbfb89f7b180e7dbf8db9dca34de6bd0",
