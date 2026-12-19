@@ -1,0 +1,5 @@
+# Compact report center
+
+43 previous report entrances are consolidated into 18 primary cards, preserving 41 independent report routes. Only redundant navigation aliases serviceProfit and programProfitability are removed; their underlying handlers remain for compatibility. serviceLedger and seasonPerformance use the same respective extractors and filters. Distinct financial and tourism reports remain available inside expandable groups. The previous per-report access-control predicate is preserved before rendering; search includes authorized children and suppresses empty sections. No report extraction, export, print, database, or accounting code is changed.
+
+The separately delivered signed APK is derived from the restored customer APK (including native Telegram and corrected licensing). This Git commit ports report navigation and search only. The previously documented native Activity recovery is not yet complete in tracked source, and the licensed release gate remains in effect. Device installation and full release CI are separate acceptance steps.

@@ -25,7 +25,32 @@ const Pages_Admin = {
             </div><div class="mt-16" data-activity-log>${APP.offlineEdition?this.activityLocal():''}</div>
             <div class="mt-16" data-activity-settings hidden></div></div>`;
     },
-    activityLocal(){const range=S(Store.get('settings').activityRange||'30d'),days={day:1,'7d':7,'30d':30,'365d':365,all:99999}[range]||30,cut=Date.now()-days*86400000,items=(Store.get('auditLog')||[]).filter(x=>range==='all'||Date.parse(x.date)>=cut).slice(0,1000),rows=items.map(x=>this.row(x.id,`<td>${formatDateTime(x.date)}</td><td>${esc(byId(Store.get('users'),x.userId)?.name||'نظام')}</td><td><b>${esc(activityActionLabel(x.action))}</b></td><td>${esc(entityLabel(x.entity))}</td><td>${esc(x.entityId||'-')}</td><td>${esc(x.summary||x.details||'-')}</td><td>${x.changes?.length?`<div class="audit-change-list">${x.changes.slice(0,5).map(c=>`<div><b>${esc(c.label||c.field)}</b><span>${esc(c.before===''?'—':sl(c.before))} → ${esc(c.after===''?'—':sl(c.after))}</span></div>`).join('')}</div>`:'-'}</td>`)),opt=(v,l)=>`<option value="${v}" ${range===v?'selected':''}>${l}</option>`;return `<div class="card activity-history-toolbar"><div class="field"><label>عرض النشاط</label><select data-activity-range="1">${opt('day','آخر 24 ساعة')}${opt('7d','آخر 7 أيام')}${opt('30d','آخر 30 يومًا')}${opt('365d','آخر سنة')}${opt('all','كل السجل')}</select></div>${AccessControl.currentUser()?.role==='admin'?'<details class="danger-actions-menu"><summary class="btn small ghost">إدارة السجل المحلي</summary><button class="btn small danger" data-pages-action="clearActivity" data-pages-kind="all">تنظيف السجل يدويًا</button></details>':''}<small class="muted">${items.length} ظاهر من ${(Store.get('auditLog')||[]).length}.</small></div>`+UI.table(['التاريخ والوقت','المستخدم','الإجراء','النوع','المرجع الداخلي','الملخص','ما الذي تغير؟'],rows,'لا يوجد نشاط')}
+    activityLocal() {
+        const range = S(Store.get('settings').activityRange || '30d');
+        const days = {day:1,'7d':7,'30d':30,'365d':365,all:99999}[range] || 30;
+        const cutoff = Date.now() - days * 86400000;
+        const events = Store.get('auditLog') || [];
+        const items = events.filter(event => range === 'all' || Date.parse(event.date) >= cutoff).slice(0, 1000);
+        const users = new Map(Store.get('users').map(user => [user.id, user.name]));
+        const tones = {create:'green', post:'green', confirm:'green', approve:'green', update:'orange', cancel:'red', reverse:'red', void:'red', remove:'red'};
+        const cards = items.map(event => {
+            const actor = event.userName || users.get(event.userId) || 'النظام';
+            const changes = (event.changes || []).slice(0, 10).map(change => `<div><b>${esc(change.label || change.field)}</b>
+                <span>${esc(change.before === '' ? '—' : sl(change.before))} ← ${esc(change.after === '' ? '—' : sl(change.after))}</span></div>`).join('');
+            return `<article class="activity-event"><header><div><span class="badge ${tones[event.action] || 'gray'}">${esc(activityActionLabel(event.action))}</span>
+                <strong>${esc(entityLabel(event.entity))}</strong></div><time datetime="${esc(event.date)}">${formatDateTime(event.date)}</time></header>
+                <div class="activity-event-actor">${esc(actor)}</div>
+                <div>${esc(event.details || (!changes ? event.summary : '') || '')}</div>
+                ${changes ? `<details><summary>ما الذي تغير؟</summary><div class="audit-change-list">${changes}</div></details>` : ''}</article>`;
+        });
+        const options = [['day','آخر 24 ساعة'],['7d','آخر 7 أيام'],['30d','آخر 30 يومًا'],['365d','آخر سنة'],['all','كل السجل']];
+        return `<div class="card activity-history-toolbar"><label class="field">عرض النشاط<select data-activity-range="1">${options.map(([value,label]) =>
+            `<option value="${value}"${range === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
+            <small class="muted">${items.length} عملية</small>
+            ${AccessControl.currentUser()?.role === 'admin' ? '<details class="danger-actions-menu"><summary class="btn small ghost">إدارة السجل المحلي</summary><button class="btn small danger" data-pages-action="clearActivity" data-pages-kind="all">تنظيف السجل يدويًا</button></details>' : ''}
+            </div><div class="activity-event-list">${cards.join('') || '<p class="empty-state">لا يوجد نشاط في الفترة</p>'}</div>`;
+    }
+
 };
 export { Pages_Admin };
 

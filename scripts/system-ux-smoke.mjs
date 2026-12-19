@@ -27,7 +27,7 @@ assert(pages.includes('OutputCenter.render()'),'Central documents page does not 
 assert(printing.includes('renderShareButton()')&&printing.includes('async sharePdf()')&&printing.includes('native?.shareHtmlA4ToWhatsApp')&&index.includes('id="printSharePdfBtn"')&&index.includes('>واتساب</button>'),'Central direct WhatsApp PDF action is missing or legacy WhatsApp print share remains');
 assert(uprint.includes("{type:'umrahBooking',id:b.id}"),'Umrah booking confirmation lost its print context');
 assert(store.includes('auditChanges(before,after)')&&store.includes('changes:this.auditChanges')===false&&store.includes('changes});'),'Structured old/new audit changes are missing');
-assert(pages.includes("x.summary||x.details")&&pages.includes('ما الذي تغير؟'),'Human-readable audit change display is missing');
+assert(pages.includes("event.details || (!changes ? event.summary")&&pages.includes('ما الذي تغير؟'),'Human-readable audit change display is missing');
 assert(server.includes('lastConflict:false')&&server.includes('this.lastConflict=true'),'Server sync no longer distinguishes real conflicts from transient failures');
 assert(store.includes('this.syncBlocked=ServerStore.lastConflict===true'),'Transient network errors still hard-block future mutations');
 assert(store.includes('scheduleLocalPut(data)')&&store.includes('const remote=await ServerStore.put(data)'),'Remote persistence is still blocked by IndexedDB writes');

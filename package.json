@@ -1,8 +1,8 @@
 {
   "name": "erp-professional-suite-commercial",
   "private": true,
-  "version": "32.5.77",
-  "description": "Elhafez Tourism Offline v32.5.77 — classic interface with accounting corrections",
+  "version": "32.5.84",
+  "description": "Elhafez Tourism Offline v32.5.84 — financial and tourism reports",
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/bundle-app.mjs && node scripts/copy-static.mjs && tsc -p server/tsconfig.json",
     "typecheck": "tsc -p tsconfig.json",
@@ -81,14 +81,14 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^8.5.0",
-    "esbuild": "0.28.2",
-    "typescript": "5.9.3",
     "@types/node": "^26.3.0",
-    "@types/pg": "^8.15.0"
+    "@types/pg": "^8.15.0",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
   },
   "erpRelease": {
     "channel": "offline-copy",
-    "notes": "v32.5.77: classic interface with offline licensing in Settings.",
+    "notes": "v32.5.84: نسخ تلقائية محلية دورية مع الاحتفاظ بآخر ثلاث نسخ وتأكيد الحفظ خارج الجهاز.",
     "migrationRequired": false
   },
   "dependencies": {
@@ -96,6 +96,7 @@
     "@capacitor/app": "^8.1.1",
     "@capacitor/core": "^8.5.0",
     "@capacitor/network": "^8.0.1",
+    "fflate": "0.8.4",
     "pg": "^8.16.0"
   },
   "erp": {

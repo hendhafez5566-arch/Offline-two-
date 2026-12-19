@@ -28,8 +28,11 @@ const UmrahCore_OperationsExecution: any = {
         throw new Error('ملف التأشيرة غير موجود'); const booking = this.booking(x.bookingId); if (booking && ['cancelRequested', 'cancelled', 'expired', 'refunded', 'noShow', 'closed'].includes(booking.status))
         throw new Error('الحجز غير متاح لتعديل التأشيرة في حالته الحالية'); const current = x.status || 'not_started', allowed = { not_started: ['documents_received', 'rejected'], documents_received: ['reviewed', 'more_info', 'rejected'], reviewed: ['ready', 'more_info', 'rejected'], more_info: ['documents_received', 'reviewed', 'rejected'], ready: ['submitted', 'issued', 'rejected'], submitted: ['processing', 'issued', 'more_info', 'rejected'], processing: ['issued', 'more_info', 'rejected'], issued: ['issued'], rejected: ['documents_received'] }; if (status !== current && !(allowed[current] || []).includes(status))
         throw new Error(`لا يمكن نقل التأشيرة مباشرة من ${UmrahCore_visaStatusLabel(current)} إلى ${UmrahCore_visaStatusLabel(status)}`); const no = UmrahCore_S(visaNo || x.visaNo || '').trim(); if (status === 'issued' && !no)
-        throw new Error('رقم التأشيرة مطلوب عند الإصدار'); if (status === 'issued' && this.financialSetupGaps(x.programId).some(g => g.category === 'visa'))
-        throw new Error('لا يمكن إصدار التأشيرة قبل تحديد تكلفتها وموردها وسياسة إثباتها'); x.status = status; x.visaNo = no; x.updatedAt = UmrahCore_now(); const t = this.traveler(x.travelerId); if (t) {
+        throw new Error('رقم التأشيرة مطلوب عند الإصدار'); if (status === 'issued' && UmrahCore_DB.data.visaItems.some(item => item.id !== id && item.active !== false && item.status !== 'cancelled' &&
+        UmrahCore_S(item.visaNo).trim().toUpperCase() === no.toUpperCase()))
+        throw new Error('رقم التأشيرة مستخدم في ملف آخر');
+    if (status === 'issued' && this.financialSetupGaps(x.programId).some(g => g.category === 'visa'))
+        throw new Error('لا يمكن إصدار التأشيرة قبل تحديد تكلفتها وموردها وسياسة إثباتها'); x.status = status; x.visaNo = no; if (status === 'issued' && !x.issuedAt) x.issuedAt = UmrahCore_today(); x.updatedAt = UmrahCore_now(); const t = this.traveler(x.travelerId); if (t) {
         t.visaStatus = status;
         t.visaNo = no;
     } if (status === 'issued')

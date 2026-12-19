@@ -41,7 +41,26 @@ const UI_WorkspaceNav = {
     openWorkspaceModule(p,e){e?.preventDefault?.();e?.stopPropagation?.();if(typeof p!=='string'||!p)return toast('مسار الوحدة غير صالح','error');const allowed=this.workspaceModules().some(x=>x[0]===p);if(!allowed)return toast('الوحدة المطلوبة غير متاحة','error');this.setSidebarOpen(false);return this.openPage(p)},
     openWorkspace(id,opts: any={}){const ws=this.workspaces().find(w=>w.id===id);if(!ws)return toast('القسم غير موجود أو موقوف','error');const modules=this.workspaceModules(ws);if(!modules.length)return toast('لا توجد وحدات متاحة لك داخل هذا القسم','warning');if(!opts.skipHistory&&!this._navRestoring)this.pushNavLocation();this.workspaceId=id;this.current=id==='umrah'?modules[0][0]:'dashboard';this.focusId='';this.setSidebarOpen(false);this.closeMenus();this.renderNav();UIDocument.getElementById('pageTitle').textContent=ws.name;UIDocument.getElementById('pageSubtitle').textContent=ws.description||'مساحة عمل';this.renderCurrent();this.updateNavButtons()},
     backHome(opts: any={}){if(!opts.skipHistory&&!this._navRestoring&&!(this.current==='dashboard'&&!this.workspaceId))this.pushNavLocation();this.workspaceId='';this.current='dashboard';this.focusId='';this.openPage('dashboard','',{skipHistory:true,keepWorkspace:true,forceNav:true});this.updateNavButtons()},
-    filterReportCards(input){const q=S(input.value).trim().toLowerCase();UIDocument.querySelectorAll('#reportGrid .report-card').forEach(c=>c.style.display=!q||S(c.dataset.search).includes(q)?'':'none')},
+    filterReportCards(input: HTMLInputElement) {
+      const norm = (value: unknown) => S(value).toLowerCase().normalize('NFD').replace(/[\u064B-\u065F\u0670]/g,'').replace(/[إأآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/\s+/g,' ').trim();
+      const q=norm(input.value),grid=UIDocument.getElementById('reportGrid') as HTMLElement|null;
+      if(!grid)return;
+      let count=0;
+      grid.querySelectorAll<HTMLElement>('[data-report-family]').forEach(card=>{
+        const opts=card.matches('[data-report-option]')?[card]:Array.from(card.querySelectorAll<HTMLElement>('[data-report-option]'));
+        const parentMatch=!!q&&norm(card.dataset.search).includes(q);
+        let found=false;
+        opts.forEach(opt=>{const match=!q||parentMatch||norm(opt.dataset.search).includes(q);opt.hidden=!match;found=found||match});
+        card.hidden=!found;if(found)count++;
+        if(card.tagName==='DETAILS'){
+          const details=card as HTMLDetailsElement;
+          if(q){if(card.dataset.searchOpen===undefined)card.dataset.searchOpen=details.open?'1':'0';details.open=found;}
+          else if(card.dataset.searchOpen!==undefined){details.open=card.dataset.searchOpen==='1';delete card.dataset.searchOpen;}
+        }
+      });
+      grid.querySelectorAll<HTMLElement>('.report-group').forEach(section=>{section.hidden=!section.querySelector('[data-report-family]:not([hidden])')});
+      const empty=grid.querySelector<HTMLElement>('[data-report-empty]');if(empty)empty.hidden=count>0;
+    },
     pageMeta(p=this.current){if(p==='customer-more')return[p,'customers','المزيد','ملف العميل الكامل والإجراءات'];return Nav.flatMap(x=>x[1]).find(x=>x[0]===p)||Object.values(SuiteWorkspaceNav).flat().find(x=>x[0]===p)||[p,'file',p,'']},
     shortcutKey(){return `elhafez-shortcuts:${AccessControl.currentUser()?.id||'guest'}`},
     shortcutAllowed(p){return !!p&&p!=='dashboard'&&!HiddenCorePages.has(p)&&AccessControl.can(p)&&(!!this.workspaceForPage(p)||Nav.flatMap(x=>x[1]).some(x=>x[0]===p)||Object.values(SuiteWorkspaceNav).flat().some(x=>x[0]===p))},
